@@ -1,0 +1,208 @@
+/* AURA design system - Phase 1 foundation.
+   Dark-first, glass-panel aesthetic for a professional AI investigation
+   product. Keep selectors scoped to AURA's own classes (aura-*) so this
+   coexists safely with Streamlit's default DOM. */
+
+:root {
+  --aura-bg: #0b0e14;
+  --aura-bg-elevated: #12161f;
+  --aura-surface: rgba(255, 255, 255, 0.04);
+  --aura-surface-border: rgba(255, 255, 255, 0.08);
+  --aura-text-primary: #e9ecf5;
+  --aura-text-secondary: #9aa3b8;
+  --aura-text-muted: #5f6779;
+  --aura-accent: #7c9dff;
+  --aura-accent-2: #b98cff;
+  --aura-success: #4ade80;
+  --aura-warning: #fbbf24;
+  --aura-danger: #f87171;
+  --aura-radius-lg: 20px;
+  --aura-radius-md: 14px;
+  --aura-radius-sm: 8px;
+  --aura-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+
+.stApp {
+  background: radial-gradient(circle at 20% -10%, #1a2140 0%, var(--aura-bg) 45%) fixed;
+  color: var(--aura-text-primary);
+}
+
+/* ---- Header / branding ---- */
+.aura-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 0 12px 0;
+  animation: aura-fade-in 0.5s ease-out;
+}
+
+.aura-logo {
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.aura-tagline {
+  color: var(--aura-text-secondary);
+  font-size: 0.95rem;
+  font-weight: 400;
+}
+
+/* ---- Glass panel / card ---- */
+.aura-card {
+  background: var(--aura-surface);
+  border: 1px solid var(--aura-surface-border);
+  border-radius: var(--aura-radius-lg);
+  padding: 24px;
+  backdrop-filter: blur(12px);
+  box-shadow: var(--aura-shadow);
+  animation: aura-fade-in 0.4s ease-out;
+}
+
+.aura-card + .aura-card {
+  margin-top: 16px;
+}
+
+/* ---- Empty investigation state ---- */
+.aura-empty-state {
+  text-align: center;
+  padding: 48px 24px;
+  color: var(--aura-text-secondary);
+}
+
+.aura-empty-state .aura-empty-icon {
+  font-size: 2.2rem;
+  margin-bottom: 12px;
+  opacity: 0.7;
+}
+
+.aura-empty-state .aura-empty-title {
+  color: var(--aura-text-primary);
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+/* ---- Agent activity steps ---- */
+.aura-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aura-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--aura-radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid transparent;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.aura-step:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--aura-surface-border);
+}
+
+.aura-step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--aura-text-muted);
+  flex-shrink: 0;
+}
+
+.aura-step-dot.pending {
+  background: var(--aura-text-muted);
+}
+
+.aura-step-dot.active {
+  background: var(--aura-accent);
+  box-shadow: 0 0 0 4px rgba(124, 157, 255, 0.15);
+  animation: aura-pulse 1.6s ease-in-out infinite;
+}
+
+.aura-step-dot.done {
+  background: var(--aura-success);
+}
+
+.aura-step-label {
+  color: var(--aura-text-secondary);
+  font-size: 0.9rem;
+}
+
+.aura-step.done .aura-step-label {
+  color: var(--aura-text-primary);
+}
+
+/* ---- Buttons (Streamlit override, scoped) ---- */
+div.stButton > button {
+  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
+  color: #0b0e14;
+  border: none;
+  border-radius: var(--aura-radius-sm);
+  font-weight: 600;
+  padding: 0.5rem 1.2rem;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+div.stButton > button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(124, 157, 255, 0.35);
+}
+
+/* ---- Chat input ---- */
+.aura-chat-hint {
+  color: var(--aura-text-muted);
+  font-size: 0.8rem;
+  margin-top: 6px;
+}
+
+/* ---- Badges ---- */
+.aura-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.aura-badge.env-development {
+  background: rgba(251, 191, 36, 0.15);
+  color: var(--aura-warning);
+}
+
+.aura-badge.env-production {
+  background: rgba(74, 222, 128, 0.15);
+  color: var(--aura-success);
+}
+
+/* ---- Animations ---- */
+@keyframes aura-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes aura-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 4px rgba(124, 157, 255, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(124, 157, 255, 0.06);
+  }
+}

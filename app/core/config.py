@@ -1,0 +1,113 @@
+"""Centralized application configuration.
+
+All configuration is loaded from environment variables (optionally via a
+local .env file). No secrets are hardcoded here, and no secret values are
+ever included in exceptions or logs raised from this module.
+"""
+from functools import lru_cache
+from typing import Optional
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Verified, currently available Anthropic model IDs (not invented).
+# See: shared Anthropic model reference as of 2026.
+KNOWN_ANTHROPIC_MODELS = {
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-haiku-4-5",
+    "claude-fable-5",
+    "claude-fable-5-1",
+}
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables / .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # --- Anthropic / Claude ---
+    anthropic_api_key: SecretStr = Field(..., alias="ANTHROPIC_API_KEY")
+    aura_model: str = Field(default="claude-opus-5", alias="AURA_MODEL")
+    aura_max_tokens: int = Field(default=4096, alias="AURA_MAX_TOKENS", gt=0)
+    aura_temperature: Optional[float] = Field(default=None, alias="AURA_TEMPERATURE")
+
+    # --- Application ---
+    app_env: str = Field(default="development", alias="APP_ENV")
+    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    @field_validator("anthropic_api_key")
+    @classmethod
+    def validate_api_key_not_empty(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("ANTHROPIC_API_KEY must not be empty")
+        return value
+
+    @field_validator("aura_model")
+    @classmethod
+    def validate_model_id(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("AURA_MODEL must not be empty")
+        return value.strip()
+
+    @field_validator("aura_temperature")
+    @classmethod
+    def validate_temperature(cls, value: Optional[float]) -> Optional[float]:
+        if value is not None and not (0.0 <= value <= 1.0):
+            raise ValueError("AURA_TEMPERATURE must be between 0.0 and 1.0")
+        return value
+
+    @field_validator("log_level")
+    @classmethod
+    def validate_log_level(cls, value: str) -> str:
+        normalized = value.upper()
+        valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        if normalized not in valid_levels:
+            raise ValueError(f"LOG_LEVEL must be one of {sorted(valid_levels)}")
+        return normalized
+
+    def is_known_model(self) -> bool:
+        """Whether aura_model is one of the models this project has verified.
+
+        A model outside this set is not necessarily invalid (Anthropic ships
+        new models over time) - this is a soft warning signal, not a hard
+        validation failure.
+        """
+        return self.aura_model in KNOWN_ANTHROPIC_MODELS
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings.
+
+    Raises a clear, secret-free error if required configuration (the
+    Anthropic API key) is missing.
+    """
+    try:
+        return Settings()
+    except Exception as exc:  # pydantic ValidationError
+        raise RuntimeError(
+            "AURA configuration is invalid or incomplete. "
+            "Ensure ANTHROPIC_API_KEY is set (see .env.example). "
+            f"Details: {_safe_error_message(exc)}"
+        ) from exc
+
+
+def _safe_error_message(exc: Exception) -> str:
+    """Render a validation error without ever including field values."""
+    lines = []
+    errors = getattr(exc, "errors", None)
+    if callable(errors):
+        for err in errors():
+            loc = ".".join(str(part) for part in err.get("loc", ()))
+            msg = err.get("msg", "invalid value")
+            lines.append(f"{loc}: {msg}")
+    return "; ".join(lines) if lines else "invalid configuration"

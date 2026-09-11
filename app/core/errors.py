@@ -1,0 +1,101 @@
+"""Centralized error hierarchy and FastAPI exception handlers for AURA.
+
+Errors surfaced to clients are always human-readable and free of secrets.
+Technical detail is preserved on the exception for logging, never echoed
+back verbatim if it could contain sensitive configuration values.
+"""
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class AuraError(Exception):
+    """Base class for all AURA application errors."""
+
+    status_code = 500
+    user_message = "An unexpected error occurred."
+
+    def __init__(self, user_message: str | None = None, *, log_detail: str | None = None):
+        self.user_message = user_message or self.user_message
+        self.log_detail = log_detail
+        super().__init__(self.user_message)
+
+
+class ConfigurationError(AuraError):
+    """Raised when required configuration (e.g. API key) is missing/invalid."""
+
+    status_code = 500
+    user_message = "AURA is not configured correctly."
+
+
+class LLMConnectionError(AuraError):
+    """Raised when the Anthropic API cannot be reached (network/connection)."""
+
+    status_code = 502
+    user_message = "Could not reach the Claude API. Please try again shortly."
+
+
+class LLMTimeoutError(AuraError):
+    """Raised when a request to the Anthropic API times out."""
+
+    status_code = 504
+    user_message = "The Claude API request timed out. Please try again."
+
+
+class LLMAuthenticationError(AuraError):
+    """Raised when the Anthropic API rejects the configured credentials."""
+
+    status_code = 401
+    user_message = "Claude API authentication failed. Check server configuration."
+
+
+class LLMRateLimitError(AuraError):
+    """Raised when the Anthropic API rate limit is exceeded."""
+
+    status_code = 429
+    user_message = "Claude API rate limit exceeded. Please try again shortly."
+
+
+class LLMProviderError(AuraError):
+    """Raised for any other Anthropic API error (bad request, server error, etc.)."""
+
+    status_code = 502
+    user_message = "The Claude API returned an error."
+
+
+class GraphExecutionError(AuraError):
+    """Raised when the LangGraph agentic graph fails to execute."""
+
+    status_code = 500
+    user_message = "The AURA agent workflow failed to execute."
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Attach centralized exception handlers to the FastAPI app."""
+
+    @app.exception_handler(AuraError)
+    async def handle_aura_error(request: Request, exc: AuraError) -> JSONResponse:
+        logger.error(
+            "AURA error on %s %s: %s | detail=%s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+            exc.log_detail or "n/a",
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": type(exc).__name__, "message": exc.user_message},
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception(
+            "Unhandled error on %s %s", request.method, request.url.path
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"error": "InternalServerError", "message": "An unexpected error occurred."},
+        )

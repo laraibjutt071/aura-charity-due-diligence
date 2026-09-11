@@ -1,0 +1,42 @@
+"""AURA FastAPI application entrypoint.
+
+Run locally with:
+    uvicorn app.main:app --reload
+"""
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.routes.health import router as health_router
+from app.core.config import get_settings
+from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging, get_logger
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        settings = get_settings()
+        configure_logging(settings.log_level)
+        logger = get_logger("main")
+        logger.info("AURA API starting | env=%s | model=%s", settings.app_env, settings.aura_model)
+        if not settings.is_known_model():
+            logger.warning(
+                "AURA_MODEL '%s' is not in the verified model list.", settings.aura_model
+            )
+    except RuntimeError as exc:
+        configure_logging("INFO")
+        logger = get_logger("main")
+        logger.error("AURA API starting with invalid configuration: %s", exc)
+    yield
+
+
+app = FastAPI(
+    title="AURA API",
+    description="AURA - Charity Due Diligence Agent. Phase 1: foundation & Anthropic Claude setup.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+register_exception_handlers(app)
+app.include_router(health_router)
