@@ -6,12 +6,18 @@ GET /health/llm            - Claude configuration check by default; pass
                               API call that verifies actual connectivity.
 GET /health/observability  - whether LangSmith tracing is configured
                               (Phase 10) - never exposes the API key.
+GET /health/mcp            - whether MCP tool integration is enabled
+                              (Phase 11), and which tools are approved -
+                              never exposes any server/transport detail.
 """
 from fastapi import APIRouter, Query
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
+from app.mcp.gateway import is_mcp_enabled
+from app.mcp.registry import list_public_tool_metadata
+from app.mcp.schemas import MCPHealthStatus
 from app.observability import ObservabilityStatus, get_observability_status
 from app.schemas.common import HealthResponse, LLMHealthResponse
 
@@ -35,6 +41,23 @@ async def health_observability() -> ObservabilityStatus:
         return get_observability_status()
     except RuntimeError:
         return ObservabilityStatus(enabled=False, project="aura", reason="configuration_unavailable")
+
+
+@router.get("/health/mcp", response_model=MCPHealthStatus)
+async def health_mcp() -> MCPHealthStatus:
+    """Report whether MCP tool integration is enabled and which tools
+    are approved - never a server URL, transport detail, or credential
+    (there is none: the only MCP server AURA talks to is its own local,
+    bundled server). Never raises even if core configuration is missing.
+    """
+    try:
+        enabled = is_mcp_enabled()
+    except RuntimeError:
+        enabled = False
+    return MCPHealthStatus(
+        enabled=enabled,
+        tools=[dict(t) for t in list_public_tool_metadata()],
+    )
 
 
 @router.get("/health/llm", response_model=LLMHealthResponse)

@@ -36,6 +36,11 @@ class CriticEvidencePacket(BaseModel):
     financial_metrics: Optional[dict[str, Any]] = None
     news_investigation: Optional[dict[str, Any]] = None
     news_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    # Phase 11: MCP-backed source verifications (see
+    # app/services/investigation_actions.py::_verify_source_authenticity).
+    # Supplementary provenance signals only - never proof of legitimacy on
+    # their own; see the Critic's system prompt rule 8.
+    source_verifications: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CriticFinding(BaseModel):

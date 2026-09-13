@@ -39,6 +39,7 @@ def _critic_packet(state: dict[str, Any]) -> Any:
         financial_metrics=state.get("financial_metrics"),
         news_investigation=state.get("news_investigation"),
         news_evidence=state.get("news_evidence", []),
+        source_verifications=state.get("mcp_source_verifications", []),
     )
 
 

@@ -354,6 +354,76 @@ class FinalAssessmentValidationError(FinalAssessmentError):
     error_code = "FINAL_ASSESSMENT_VALIDATION_ERROR"
 
 
+class MCPError(AuraError):
+    """Base class for errors in the Phase 11 MCP tool integration layer.
+
+    An MCP failure is always contained here - it never propagates as a
+    generic/unmapped exception, and (per app/mcp/gateway.py) never
+    prevents the underlying investigation from continuing.
+    """
+
+    status_code = 502
+    user_message = "The tool integration service returned an error."
+    error_code = "MCP_ERROR"
+
+
+class MCPNotConfiguredError(MCPError):
+    """Raised when MCP is disabled/unconfigured - a real, expected
+    condition (RULE: MCP must be optional), not a system failure."""
+
+    status_code = 503
+    user_message = "Tool integration is not enabled."
+    error_code = "MCP_NOT_CONFIGURED"
+
+
+class MCPToolNotAllowedError(MCPError):
+    """Raised when a requested tool name is not on the closed allowlist,
+    or is present but disabled. This is a hard security backstop - it
+    must be unreachable in normal operation, since callers are only ever
+    supposed to request allowlisted tools, but is enforced explicitly
+    and defensively regardless."""
+
+    status_code = 400
+    user_message = "The requested tool is not approved for use."
+    error_code = "MCP_TOOL_NOT_ALLOWED"
+
+
+class MCPValidationError(MCPError):
+    """Raised when a tool call's input or the tool's output fails schema
+    validation. MCP output is untrusted external data - it is never
+    accepted without being validated against a strict schema first."""
+
+    status_code = 502
+    user_message = "Tool integration returned data that failed validation."
+    error_code = "MCP_VALIDATION_ERROR"
+
+
+class MCPTimeoutError(MCPError):
+    """Raised when a tool call exceeds AURA_MCP_TIMEOUT_SECONDS."""
+
+    status_code = 504
+    user_message = "Tool integration timed out. Please try again."
+    error_code = "MCP_TIMEOUT"
+
+
+class MCPSecurityError(MCPError):
+    """Raised when a tool input targets a disallowed network destination
+    (SSRF protection) or otherwise violates the tool's security policy."""
+
+    status_code = 400
+    user_message = "The requested tool operation was blocked by security policy."
+    error_code = "MCP_SECURITY_ERROR"
+
+
+class MCPExecutionError(MCPError):
+    """Raised for any other MCP transport/execution failure (connection
+    failure, malformed protocol response, server-side error)."""
+
+    status_code = 502
+    user_message = "Tool integration could not complete the request."
+    error_code = "MCP_EXECUTION_ERROR"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 

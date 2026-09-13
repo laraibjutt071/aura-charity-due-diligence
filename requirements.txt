@@ -3,6 +3,7 @@ uvicorn[standard]==0.52.4
 streamlit==1.63.0
 langgraph==1.2.11
 langsmith==0.12.4
+mcp==1.9.4
 anthropic==1.5.0
 pydantic==2.13.5
 pydantic-settings==2.15.0

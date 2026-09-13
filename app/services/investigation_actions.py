@@ -225,6 +225,93 @@ def _run_news_search(
     )
 
 
+def _verify_source_authenticity(
+    action: InvestigationAction, state: dict[str, Any], attempt: int
+) -> tuple[InvestigationActionResult, dict[str, Any]]:
+    """Phase 11: verify the selected filing's document URL via the MCP
+    gateway - the ONE call site in this project allowed to invoke
+    `app.mcp.gateway.MCPGateway.execute()`. Never calls `app.mcp.client`/
+    `app.mcp.server` directly, and never treats the MCP tool's output as
+    anything other than data to record (see app/mcp/gateway.py's own
+    "MCP output is untrusted" contract) - this function only classifies
+    the *status* MCPGateway already validated, it adds no new trust.
+    """
+    from app.mcp.gateway import MCPGateway  # local import: keeps Phase 7's core loop decoupled from Phase 11
+
+    filing = state.get("selected_filing") or {}
+    document_url = filing.get("document_url")
+    evidence_before = len(state.get("mcp_source_verifications", []))
+
+    if not document_url:
+        return (
+            InvestigationActionResult(
+                action_type=action.action_type, attempt=attempt, status="no_new_evidence", reason=action.reason,
+                evidence_count_before=evidence_before, evidence_count_after=evidence_before,
+                result_summary="No filing document URL is available to verify.",
+                executed_at=_now(),
+            ),
+            {},
+        )
+
+    mcp_result = MCPGateway.execute("verify_source_url", {"url": document_url, "label": "filing_document"})
+
+    if mcp_result.status == "success" and mcp_result.output:
+        record = {
+            "url": mcp_result.output.get("url"),
+            "domain": mcp_result.output.get("domain"),
+            "allowed": mcp_result.output.get("allowed"),
+            "reason": mcp_result.output.get("reason"),
+            "checked_at": mcp_result.output.get("checked_at"),
+            "tool_name": mcp_result.tool_name,
+            "mcp_server": mcp_result.provenance.mcp_server if mcp_result.provenance else None,
+        }
+        updates = {"mcp_source_verifications": [*state.get("mcp_source_verifications", []), record]}
+        return (
+            InvestigationActionResult(
+                action_type=action.action_type, attempt=attempt, status="executed", reason=action.reason,
+                evidence_count_before=evidence_before, evidence_count_after=evidence_before + 1, evidence_added=1,
+                result_summary=f"Independently verified the filing document's source domain ({record['domain']}) via MCP.",
+                executed_at=_now(),
+            ),
+            updates,
+        )
+
+    if mcp_result.status == "no_new_evidence" and mcp_result.output:
+        # The tool ran successfully but the URL was NOT on the approved
+        # allowlist - this is itself meaningful, safety-relevant
+        # information, still recorded as evidence (never silently
+        # dropped), just not counted as new *supporting* evidence.
+        record = {
+            "url": mcp_result.output.get("url"),
+            "domain": mcp_result.output.get("domain"),
+            "allowed": mcp_result.output.get("allowed"),
+            "reason": mcp_result.output.get("reason"),
+            "checked_at": mcp_result.output.get("checked_at"),
+            "tool_name": mcp_result.tool_name,
+            "mcp_server": mcp_result.provenance.mcp_server if mcp_result.provenance else None,
+        }
+        updates = {"mcp_source_verifications": [*state.get("mcp_source_verifications", []), record]}
+        return (
+            InvestigationActionResult(
+                action_type=action.action_type, attempt=attempt, status="no_new_evidence", reason=action.reason,
+                evidence_count_before=evidence_before, evidence_count_after=evidence_before + 1,
+                result_summary=f"Source verification completed - the domain ({record['domain']}) is not on the approved allowlist.",
+                executed_at=_now(),
+            ),
+            updates,
+        )
+
+    return (
+        InvestigationActionResult(
+            action_type=action.action_type, attempt=attempt, status="failed", reason=action.reason,
+            evidence_count_before=evidence_before, evidence_count_after=evidence_before,
+            result_summary="Source verification could not be completed.",
+            error=mcp_result.error, executed_at=_now(),
+        ),
+        {},
+    )
+
+
 def execute_action(
     action: InvestigationAction,
     state: dict[str, Any],
@@ -258,6 +345,9 @@ def execute_action(
         current_lookback = (news_investigation.get("search_window") or {}).get("lookback_days", 30)
         broadened = min(current_lookback * 2, _MAX_BROADENED_LOOKBACK_DAYS)
         return _run_news_search(action, state, attempt, news_client, broadened)
+
+    if action.action_type == "verify_source_authenticity":
+        return _verify_source_authenticity(action, state, attempt)
 
     # action_type == "stop" (or anything else) - nothing to execute.
     return (

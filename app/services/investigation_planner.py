@@ -16,7 +16,12 @@ Priority order (highest first) - see PHASE_7_REPORT.md "Action Priority":
      failed) -> retry the same search once (infrastructure retry)
   4. the Critic found conflicting evidence, or news search legitimately
      found nothing relevant -> broaden the news search window
-  5. nothing safe left to try -> stop
+  5. (Phase 11) the Critic rated source quality weak/unknown and a
+     filing document URL exists to check -> verify_source_authenticity
+     via the MCP gateway (only suggested when MCP is actually enabled -
+     see app/mcp/gateway.py::is_mcp_enabled() - so a disabled/unconfigured
+     MCP layer never wastes one of the loop's bounded retry attempts)
+  6. nothing safe left to try -> stop
 
 Each action type may be attempted at most once per investigation run
 (tracked via `action_history`) - this is the project's duplicate-action
@@ -29,6 +34,18 @@ from app.schemas.critic import CriticAssessment
 from app.schemas.investigation import InvestigationAction, InvestigationActionType
 
 _UNSAFE_EVIDENCE_STATUSES = {"needs_more_evidence", "conflicting_evidence", "insufficient_evidence"}
+
+
+def _mcp_source_verification_available() -> bool:
+    """Whether the Phase 11 MCP gateway is enabled - checked defensively
+    (never raises) so a missing/misconfigured MCP layer simply makes this
+    action type never get suggested, rather than breaking planning."""
+    try:
+        from app.mcp.gateway import is_mcp_enabled
+
+        return is_mcp_enabled()
+    except Exception:
+        return False
 
 
 def _already_attempted(action_type: InvestigationActionType, action_history: list[dict[str, Any]]) -> bool:
@@ -79,6 +96,15 @@ def select_investigation_action(
             "broaden_news_search",
             "News coverage is absent, conflicting, or insufficient - broadening the search window.",
             "news_investigation",
+        ),
+        (
+            assessment.source_quality in ("weak", "unknown")
+            and bool((state.get("selected_filing") or {}).get("document_url"))
+            and _mcp_source_verification_available(),
+            "verify_source_authenticity",
+            f"The Evidence Critic rated source quality as '{assessment.source_quality}' - "
+            "independently verifying the filing document's source domain via the approved MCP tool.",
+            "selected_filing",
         ),
     ]
 

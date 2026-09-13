@@ -265,3 +265,72 @@ def test_system_prompt_contains_prompt_injection_defense():
 def test_system_prompt_forbids_treating_missing_as_zero():
     lowered = _SYSTEM_PROMPT.lower()
     assert "not_calculable" in lowered or "zero" in lowered
+
+
+# --- Phase 11: MCP evidence reaches the Critic (category J) ---
+#
+# These tests prove MCP-backed evidence flows into the Critic's own
+# evidence packet - not just the separate evidence catalog - and that the
+# Critic (not the MCP tool) remains the sole authority on sufficiency.
+
+MCP_VERIFICATION = {
+    "url": "https://projects.propublica.org/file.pdf",
+    "domain": "projects.propublica.org",
+    "allowed": True,
+    "reason": "domain is on the approved evidence-source allowlist",
+    "checked_at": "2026-09-13T00:00:00Z",
+    "tool_name": "verify_source_url",
+    "mcp_server": "aura-local-mcp-server",
+}
+
+
+def test_packet_includes_mcp_source_verifications_when_present():
+    packet = build_packet(source_verifications=[MCP_VERIFICATION])
+    assert len(packet.source_verifications) == 1
+    assert packet.source_verifications[0]["domain"] == "projects.propublica.org"
+    assert packet.source_verifications[0]["allowed"] is True
+
+
+def test_packet_trims_mcp_verification_to_expected_fields():
+    packet = build_packet(source_verifications=[MCP_VERIFICATION])
+    entry = packet.source_verifications[0]
+    assert set(entry.keys()) == {"url", "domain", "allowed", "reason"}
+    assert "tool_name" not in entry
+    assert "mcp_server" not in entry
+
+
+def test_packet_defaults_to_empty_source_verifications():
+    packet = build_packet()
+    assert packet.source_verifications == []
+
+
+def test_disallowed_mcp_verification_is_preserved_as_caution_signal():
+    disallowed = {**MCP_VERIFICATION, "allowed": False, "domain": "evil.example.com", "reason": "domain not on allowlist"}
+    packet = build_packet(source_verifications=[disallowed])
+    assert packet.source_verifications[0]["allowed"] is False
+
+
+def test_assess_evidence_with_mcp_verification_still_returns_valid_assessment():
+    """MCP evidence flows through the packet but Claude's assessment shape
+    is unaffected - the Critic reasons over it like any other evidence, it
+    does not gain a new output field or a new authority."""
+    packet = build_packet(source_verifications=[MCP_VERIFICATION])
+    assessment = assess_evidence(packet, FakeProvider())
+    assert assessment.evidence_status == "needs_more_evidence"
+    assert not hasattr(assessment, "source_verified")
+
+
+def test_mcp_verification_alone_cannot_fabricate_sufficiency():
+    """Even with an 'allowed: true' MCP verification present, the Critic's
+    assessment is entirely determined by what the (fake) LLM returns - MCP
+    output cannot itself flip evidence_status to sufficient. This proves
+    the integration point is data-only, not a decision shortcut."""
+    packet = build_packet(source_verifications=[MCP_VERIFICATION])
+    assessment = assess_evidence(packet, FakeProvider(payload={**VALID_PAYLOAD, "evidence_status": "insufficient_evidence"}))
+    assert assessment.evidence_status == "insufficient_evidence"
+
+
+def test_system_prompt_documents_source_verifications_as_supplementary():
+    lowered = _SYSTEM_PROMPT.lower()
+    assert "source_verifications" in lowered
+    assert "supplementary" in lowered or "not proof" in lowered or "never proof" in lowered

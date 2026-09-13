@@ -96,3 +96,53 @@ def test_every_evidence_id_is_unique():
     catalog = build_evidence_catalog(state)
     ids = [e.evidence_id for e in catalog]
     assert len(ids) == len(set(ids))
+
+
+# --- Phase 11: MCP source verifications ---
+
+MCP_VERIFICATIONS = [
+    {
+        "url": "https://projects.propublica.org/file.pdf", "domain": "projects.propublica.org",
+        "allowed": True, "reason": "domain is on the approved evidence-source allowlist",
+        "checked_at": "2026-09-13T00:00:00Z", "tool_name": "verify_source_url",
+        "mcp_server": "aura-local-mcp-server",
+    },
+]
+
+
+def test_mcp_source_verification_produces_mcp_001():
+    catalog = build_evidence_catalog({"mcp_source_verifications": MCP_VERIFICATIONS})
+    mcp_refs = [e for e in catalog if e.evidence_id == "MCP-001"]
+    assert len(mcp_refs) == 1
+    assert mcp_refs[0].evidence_type == "source_verification"
+    assert mcp_refs[0].source == "aura-local-mcp-server"
+    assert mcp_refs[0].source_url == "https://projects.propublica.org/file.pdf"
+
+
+def test_mcp_source_verifications_produce_sequential_ids():
+    verifications = MCP_VERIFICATIONS + [
+        {**MCP_VERIFICATIONS[0], "url": "https://projects.propublica.org/file2.pdf"}
+    ]
+    catalog = build_evidence_catalog({"mcp_source_verifications": verifications})
+    mcp_refs = [e for e in catalog if e.evidence_type == "source_verification"]
+    assert [e.evidence_id for e in mcp_refs] == ["MCP-001", "MCP-002"]
+
+
+def test_no_mcp_verifications_produces_no_mcp_entries():
+    catalog = build_evidence_catalog({"selected_organization": ORG})
+    assert not any(e.evidence_id.startswith("MCP-") for e in catalog)
+
+
+def test_mcp_entry_appears_after_investigation_entries_in_full_state():
+    state = {
+        "selected_organization": ORG, "selected_filing": FILING,
+        "financial_metrics": {"metrics_status": "partial"}, "news_evidence": NEWS_EVIDENCE,
+        "critic_assessment": CRITIC_ASSESSMENT, "investigation_history": INVESTIGATION_HISTORY,
+        "mcp_source_verifications": MCP_VERIFICATIONS,
+    }
+    catalog = build_evidence_catalog(state)
+    ids = [e.evidence_id for e in catalog]
+    assert ids == [
+        "ORG-001", "FILING-001", "FIN-001", "NEWS-001", "NEWS-002",
+        "CRITIC-001", "INVESTIGATION-001", "MCP-001",
+    ]

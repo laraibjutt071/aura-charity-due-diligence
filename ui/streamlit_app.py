@@ -416,6 +416,39 @@ def _render_timeline_tab(state: dict) -> None:
         return
     render_investigation_history(state.get("investigation_history", []))
     render_investigation_summary(state)
+    _render_tool_integrations_section(state)
+
+
+def _render_tool_integrations_section(state: dict) -> None:
+    """Small, optional Phase 11 section: whether MCP tool integration is
+    enabled, and any tool activity from THIS investigation only (never a
+    server URL, transport detail, or credential - see
+    app/mcp/registry.py::list_public_tool_metadata()). Purely
+    informational - never gates any other tab, never re-runs anything."""
+    try:
+        from app.mcp.gateway import is_mcp_enabled
+        mcp_enabled = is_mcp_enabled()
+    except Exception:
+        mcp_enabled = False
+
+    verifications = state.get("mcp_source_verifications") or []
+
+    st.markdown("---")
+    st.markdown("**Tool Integrations (MCP)**")
+    if not mcp_enabled:
+        st.caption("⚪ MCP tool integration is not enabled for this deployment.")
+        return
+
+    st.caption("🟢 MCP tool integration enabled - approved tool: verify_source_url")
+    if not verifications:
+        st.caption("No MCP tool calls were made during this investigation.")
+        return
+
+    for verification in verifications:
+        icon = "✅" if verification.get("allowed") else "⚠️"
+        domain = verification.get("domain", "unknown domain")
+        reason = verification.get("reason", "")
+        st.caption(f"{icon} verify_source_url → {domain}: {reason}")
 
 
 def _render_catalog_tab(state: dict) -> None:

@@ -238,3 +238,103 @@ def test_action_execution_never_raises_for_ordinary_tool_failures():
     result, _updates = execute_action(_action("verify_identity_context"), state, 1, pp_client, FakeNewsClient())
 
     assert result.status == "failed"
+
+
+# --- Phase 11: verify_source_authenticity (MCP-backed) ---
+
+@pytest.fixture
+def mcp_enabled(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+    monkeypatch.setenv("AURA_MCP_ENABLED", "true")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_verify_source_authenticity_no_document_url_is_no_new_evidence(mcp_enabled):
+    state = {"selected_filing": {"filing_id": "x"}}  # no document_url
+
+    result, updates = execute_action(
+        _action("verify_source_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "no_new_evidence"
+    assert updates == {}
+
+
+def test_verify_source_authenticity_allowed_domain_executes(mcp_enabled):
+    state = {"selected_filing": {"document_url": "https://projects.propublica.org/nonprofits/organizations/530196605"}}
+
+    result, updates = execute_action(
+        _action("verify_source_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "executed"
+    assert result.evidence_added == 1
+    assert len(updates["mcp_source_verifications"]) == 1
+    assert updates["mcp_source_verifications"][0]["allowed"] is True
+
+
+def test_verify_source_authenticity_disallowed_domain_is_no_new_evidence_but_recorded(mcp_enabled):
+    state = {"selected_filing": {"document_url": "https://evil.example.com/steal"}}
+
+    result, updates = execute_action(
+        _action("verify_source_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "no_new_evidence"
+    # Still recorded as evidence - never silently dropped, even though
+    # it's not "supporting" evidence.
+    assert len(updates["mcp_source_verifications"]) == 1
+    assert updates["mcp_source_verifications"][0]["allowed"] is False
+
+
+def test_verify_source_authenticity_when_mcp_disabled_is_failed(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+    monkeypatch.delenv("AURA_MCP_ENABLED", raising=False)
+    get_settings.cache_clear()
+
+    state = {"selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"}}
+    result, updates = execute_action(
+        _action("verify_source_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "failed"
+    assert updates == {}
+    get_settings.cache_clear()
+
+
+def test_verify_source_authenticity_appends_to_existing_verifications(mcp_enabled):
+    state = {
+        "selected_filing": {"document_url": "https://projects.propublica.org/file2.pdf"},
+        "mcp_source_verifications": [{"url": "https://projects.propublica.org/file1.pdf", "allowed": True}],
+    }
+
+    _result, updates = execute_action(
+        _action("verify_source_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert len(updates["mcp_source_verifications"]) == 2
+
+
+def test_verify_source_authenticity_never_crashes_on_gateway_failure(mcp_enabled, monkeypatch):
+    import app.mcp.gateway as gateway_module
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+
+    async def always_fails(*args, **kwargs):
+        raise McpError(ErrorData(code=-1, message="simulated failure"))
+
+    monkeypatch.setattr(gateway_module, "_call_tool_once", always_fails)
+
+    state = {"selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"}}
+    result, updates = execute_action(
+        _action("verify_source_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "failed"
+    assert updates == {}

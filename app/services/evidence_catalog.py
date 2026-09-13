@@ -107,4 +107,22 @@ def build_evidence_catalog(state: dict[str, Any]) -> list[EvidenceReference]:
             )
         )
 
+    # Phase 11: MCP-backed source verifications - only ever populated
+    # when the verify_source_authenticity action actually ran (which
+    # itself only ever runs when AURA_MCP_ENABLED=true). Never a second
+    # evidence system - these entries flow through the exact same
+    # catalog every other evidence type uses.
+    for index, verification in enumerate(state.get("mcp_source_verifications", []), start=1):
+        catalog.append(
+            EvidenceReference(
+                evidence_id=f"MCP-{index:03d}",
+                evidence_type="source_verification",
+                title=f"Source verification: {verification.get('domain', 'unknown domain')}",
+                source=verification.get("mcp_server") or "AURA MCP tool integration",
+                source_url=verification.get("url"),
+                date=verification.get("checked_at"),
+                summary=verification.get("reason", ""),
+            )
+        )
+
     return catalog

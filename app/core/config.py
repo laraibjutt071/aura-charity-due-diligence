@@ -79,6 +79,17 @@ class Settings(BaseSettings):
     # public LangSmith API is used when unset.
     langchain_endpoint: Optional[str] = Field(default=None, alias="LANGCHAIN_ENDPOINT")
 
+    # --- MCP tool integration (Phase 11) ---
+    # Entirely optional: AURA's core investigation must function
+    # identically whether or not this is enabled - see app/mcp/ and
+    # PHASE_11_REPORT.md. There is no API key here by design - the only
+    # MCP server AURA talks to is its own local, bundled server
+    # (app/mcp/server.py), launched directly by AURA itself, not a
+    # third-party service requiring credentials.
+    aura_mcp_enabled: bool = Field(default=False, alias="AURA_MCP_ENABLED")
+    aura_mcp_timeout_seconds: float = Field(default=10.0, alias="AURA_MCP_TIMEOUT_SECONDS", gt=0, le=60)
+    aura_mcp_max_retries: int = Field(default=1, alias="AURA_MCP_MAX_RETRIES", ge=0, le=3)
+
     @field_validator("anthropic_api_key")
     @classmethod
     def validate_api_key_not_empty(cls, value: SecretStr) -> SecretStr:

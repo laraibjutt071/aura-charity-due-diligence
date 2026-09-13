@@ -6,7 +6,7 @@ docstring). AURA functions identically with this package fully disabled,
 misconfigured, or (hypothetically) removed entirely.
 """
 from app.observability.config import ObservabilityStatus, get_observability_status, is_tracing_enabled
-from app.observability.tracing import traceable_node, traced_investigation
+from app.observability.tracing import trace_mcp_call, traceable_node, traced_investigation
 
 __all__ = [
     "ObservabilityStatus",
@@ -14,4 +14,5 @@ __all__ = [
     "is_tracing_enabled",
     "traceable_node",
     "traced_investigation",
+    "trace_mcp_call",
 ]

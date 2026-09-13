@@ -221,6 +221,14 @@ class AuraState(TypedDict, total=False):
     final_assessment_errors: list[str]
     evidence_catalog: list[dict[str, Any]]
 
+    # Phase 11 - controlled MCP tool integration. Populated only when
+    # the `verify_source_authenticity` investigation action has run
+    # (itself only ever selected when AURA_MCP_ENABLED=true - see
+    # app/services/investigation_planner.py). Never populated by any
+    # other node; flows into the same evidence catalog every other
+    # evidence type uses (app/services/evidence_catalog.py).
+    mcp_source_verifications: list[dict[str, Any]]
+
 
 def _default_provider() -> LLMProvider:
     return AnthropicProvider(get_settings())
@@ -530,6 +538,7 @@ def _make_critic_node(llm_provider: Optional[LLMProvider]) -> Callable[[AuraStat
             financial_metrics=state.get("financial_metrics"),
             news_investigation=state.get("news_investigation"),
             news_evidence=state.get("news_evidence"),
+            source_verifications=state.get("mcp_source_verifications"),
         )
 
         try:

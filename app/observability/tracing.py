@@ -408,3 +408,44 @@ def traced_investigation(name: str = "AURA Investigation", **metadata: Any):
     except Exception:
         logger.warning("Observability: failed to start investigation trace; continuing untraced.", exc_info=True)
         return _NoopInvestigationTrace(ls_tracing_context)
+
+
+def trace_mcp_call(tool_name: str, server_name: str):
+    """Context manager for one Phase 11 MCP tool call span.
+
+    Reuses the exact same LangSmith integration primitives as
+    `traced_investigation()` (same client, same ambient-auto-trace
+    suppression, same `_NoopInvestigationTrace`/`_LangSmithInvestigationTrace`
+    wrappers exposing only a safe `set_outcome(**fields)` method) - this
+    is the observability layer's own generic tracing machinery, called
+    BY `app/mcp/gateway.py`, never MCP-specific logic living inside this
+    module. When called from within an active `traced_investigation()`
+    block, this span nests under it automatically; called standalone
+    (e.g. a test), it is simply a root span.
+
+    Never raises, never depends on LangSmith being configured (see
+    `traced_investigation()`'s docstring for the full graceful-degradation
+    contract, which applies identically here).
+    """
+    settings = get_settings()
+    _, _, ls_trace, ls_tracing_context = _import_langsmith()
+
+    if not is_tracing_enabled(settings) or ls_trace is None:
+        return _NoopInvestigationTrace(ls_tracing_context)
+
+    client = _cached_default_client()
+    if client is None:
+        return _NoopInvestigationTrace(ls_tracing_context)
+
+    try:
+        run_context = ls_trace(
+            name=f"mcp:{tool_name}",
+            run_type="tool",
+            metadata=sanitize_metadata({**_BASE_METADATA, "tool_name": tool_name, "mcp_server": server_name}),
+            client=client,
+            project_name=settings.langchain_project,
+        )
+        return _LangSmithInvestigationTrace(run_context, ls_tracing_context)
+    except Exception:
+        logger.warning("Observability: failed to start MCP tool trace; continuing untraced.", exc_info=True)
+        return _NoopInvestigationTrace(ls_tracing_context)

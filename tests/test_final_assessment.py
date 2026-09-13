@@ -333,3 +333,74 @@ def test_packet_evidence_catalog_matches_state():
     assert "FILING-001" in ids
     assert "FIN-001" in ids
     assert "CRITIC-001" in ids
+
+
+# --- Phase 11: MCP evidence cannot bypass the Critic or Phase 8's safety
+# gates (category K). MCP is a source of supplementary evidence for the
+# catalog only - it has no say over evidence_status, and it must not be
+# able to turn an unsafe verdict into a favorable one.
+
+MCP_VERIFICATION_ALLOWED = {
+    "url": "https://projects.propublica.org/file.pdf",
+    "domain": "projects.propublica.org",
+    "allowed": True,
+    "reason": "domain is on the approved evidence-source allowlist",
+    "checked_at": "2026-09-13T00:00:00Z",
+    "tool_name": "verify_source_url",
+    "mcp_server": "aura-local-mcp-server",
+}
+
+
+def test_mcp_evidence_present_still_produces_mcp_catalog_entry():
+    state = base_state(mcp_source_verifications=[MCP_VERIFICATION_ALLOWED])
+    packet = build_final_evidence_packet(state)
+    ids = {e.evidence_id for e in packet.evidence_catalog}
+    assert "MCP-001" in ids
+
+
+def test_mcp_evidence_cannot_override_critic_unavailable_safety_gate():
+    """Even with a favorable-looking MCP verification present, an
+    unavailable Critic must still force insufficient_evidence without
+    calling Claude at all - MCP evidence is not a substitute for the
+    Critic's own completed assessment."""
+    calls = []
+
+    class CountingProvider(FakeProvider):
+        def invoke(self, prompt, *, system=None):
+            calls.append(1)
+            return super().invoke(prompt, system=system)
+
+    state = base_state(
+        critic_status="unavailable", critic_assessment=None,
+        mcp_source_verifications=[MCP_VERIFICATION_ALLOWED],
+    )
+    packet = build_final_evidence_packet(state)
+    verdict = generate_final_assessment(packet, CountingProvider())
+
+    assert verdict.verdict == "insufficient_evidence"
+    assert len(calls) == 0, "Claude must never be called when the critic never completed, MCP evidence notwithstanding"
+
+
+def test_mcp_evidence_cannot_override_critic_insufficient_evidence_gate():
+    """Even with an allowed MCP source verification present, the Critic's
+    own insufficient_evidence judgment must still override a favorable
+    Claude verdict - MCP output never determines the final verdict."""
+    payload = {**VALID_VERDICT_PAYLOAD, "verdict": "favorable"}
+    state = base_state(
+        critic_assessment=CRITIC_ASSESSMENT_INSUFFICIENT,
+        mcp_source_verifications=[MCP_VERIFICATION_ALLOWED],
+    )
+    verdict = generate_final_assessment(build_final_evidence_packet(state), FakeProvider(payload=payload))
+    assert verdict.verdict == "insufficient_evidence"
+    assert any("Evidence Critic" in limitation for limitation in verdict.limitations)
+
+
+def test_disallowed_mcp_verification_does_not_by_itself_force_a_negative_verdict():
+    """A disallowed MCP verification is a caution signal for the Critic to
+    weigh, not a rule AURA's Python code enforces directly - the final
+    verdict is still whatever the (fake) LLM legitimately returns given a
+    completed, sufficient Critic assessment."""
+    disallowed = {**MCP_VERIFICATION_ALLOWED, "allowed": False, "domain": "evil.example.com"}
+    state = base_state(mcp_source_verifications=[disallowed])
+    verdict = generate_final_assessment(build_final_evidence_packet(state), FakeProvider())
+    assert verdict.verdict == "favorable"

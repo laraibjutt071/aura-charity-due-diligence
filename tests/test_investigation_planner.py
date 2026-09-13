@@ -13,7 +13,7 @@ from app.services.investigation_planner import select_investigation_action
 
 ALLOWED_ACTIONS = {
     "fetch_additional_filing", "search_recent_news", "broaden_news_search",
-    "verify_identity_context", "stop",
+    "verify_identity_context", "verify_source_authenticity", "stop",
 }
 
 
@@ -133,3 +133,90 @@ def test_source_is_deterministic_fallback_without_critic_signal():
         [],
     )
     assert action.source == "deterministic_fallback"
+
+
+# --- Phase 11: verify_source_authenticity (MCP-backed) ---
+
+def test_weak_source_quality_triggers_mcp_verification_when_enabled(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type == "verify_source_authenticity"
+
+
+def test_unknown_source_quality_triggers_mcp_verification_when_enabled(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+    }
+    action = select_investigation_action(_assessment(source_quality="unknown"), state, [])
+    assert action.action_type == "verify_source_authenticity"
+
+
+def test_weak_source_quality_never_suggested_when_mcp_disabled():
+    """RULE: a disabled MCP layer must never cause the planner to select
+    an action that cannot run - it must not waste a bounded retry."""
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type != "verify_source_authenticity"
+    assert action.action_type == "stop"
+
+
+def test_weak_source_quality_without_document_url_never_suggested(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1}, "selected_filing": {},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type != "verify_source_authenticity"
+
+
+def test_strong_source_quality_never_triggers_mcp_verification(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+    }
+    action = select_investigation_action(_assessment(source_quality="strong"), state, [])
+    assert action.action_type != "verify_source_authenticity"
+
+
+def test_mcp_verification_already_attempted_is_never_selected_again(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+    }
+    history = [{"action_type": "verify_source_authenticity", "status": "executed"}]
+    action = select_investigation_action(_assessment(source_quality="weak"), state, history)
+    assert action.action_type != "verify_source_authenticity"
+
+
+def test_mcp_broken_enabled_check_never_crashes_planning(monkeypatch):
+    """A crash inside is_mcp_enabled() must never break planning - only
+    ever mean "treat MCP as unavailable" (see the planner's own
+    defensive `_mcp_source_verification_available()`)."""
+    def raise_error(settings=None):
+        raise RuntimeError("simulated broken MCP config")
+
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", raise_error)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type == "stop"

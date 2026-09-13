@@ -27,7 +27,8 @@ FinalVerdictCategory = Literal[
 ]
 VerdictConfidence = Literal["high", "medium", "low"]
 EvidenceReferenceType = Literal[
-    "organization", "filing", "financial_metric", "news", "critic_assessment", "investigation_action"
+    "organization", "filing", "financial_metric", "news", "critic_assessment", "investigation_action",
+    "source_verification",  # Phase 11: MCP-backed source/domain verification
 ]
 FinalAssessmentStatus = Literal["completed", "unavailable"]
 

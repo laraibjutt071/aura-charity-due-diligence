@@ -13,6 +13,7 @@ from app.api.routes.filings import router as filings_router
 from app.api.routes.final_assessment import router as final_assessment_router
 from app.api.routes.health import router as health_router
 from app.api.routes.investigate import router as investigate_router
+from app.api.routes.mcp import router as mcp_router
 from app.api.routes.metrics import router as metrics_router
 from app.api.routes.news import router as news_router
 from app.core.config import get_settings
@@ -54,3 +55,4 @@ app.include_router(news_router)
 app.include_router(evidence_assessment_router)
 app.include_router(investigate_router)
 app.include_router(final_assessment_router)
+app.include_router(mcp_router)

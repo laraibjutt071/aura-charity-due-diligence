@@ -218,3 +218,112 @@ def test_no_donation_or_risk_language_anywhere_in_investigation_state():
     serialized = json.dumps(result, default=str).lower()
     for forbidden in ("safe to donate", "do not donate", "risk score", "donation recommendation"):
         assert forbidden not in serialized
+
+
+# --- Phase 11: full MCP end-to-end integration ---
+#
+# planner selects verify_source_authenticity -> gateway executes the
+# real local MCP server via the real in-memory transport -> evidence is
+# recorded in state -> the Critic re-assesses including that evidence ->
+# the loop terminates -> final assessment proceeds normally. This is the
+# one test proving the entire Phase 11 chain end to end, not just each
+# link in isolation.
+
+WEAK_SOURCE_QUALITY = {
+    "evidence_status": "needs_more_evidence", "confidence": "medium", "evidence_completeness": "partial",
+    "source_quality": "weak", "freshness_assessment": "current", "identity_consistency": "strong",
+    "conflicting_evidence": [], "key_findings": [],
+    "evidence_gaps": ["The filing document's source could not be independently verified."],
+    "reasoning_summary": "Source quality is weak.", "recommended_next_investigation": [],
+}
+
+USABLE_FILING_PROPUBLICA = FilingRecord(
+    filing_id="53-0196605-202306", ein="53-0196605", tax_period="202306", filing_year=2023,
+    form_type="990", available=True, freshness_status="recent",
+    document_url="https://projects.propublica.org/nonprofits/download-filing?ein=530196605",
+    raw_metadata={"totrevenue": 100, "totfuncexpns": 90},
+)
+
+# A relevant article (org name in title -> strong_match) so news_status
+# is "completed", not "no_results" - otherwise the higher-priority
+# broaden_news_search candidate would fire instead of the MCP action
+# this test is specifically exercising.
+RELEVANT_ARTICLE = NewsArticle(
+    title="American National Red Cross announces new disaster relief program",
+    description="A routine announcement.",
+    publisher="Example News",
+    published_at="2026-09-01T00:00:00Z",
+    url="https://example.com/red-cross-announcement",
+    retrieved_at="2026-09-13T00:00:00Z",
+    search_query='"American National Red Cross"',
+)
+
+
+def test_mcp_source_verification_flows_through_the_full_loop(monkeypatch):
+    monkeypatch.setenv("AURA_MCP_ENABLED", "true")
+    from app.core.config import get_settings
+    get_settings.cache_clear()
+    try:
+        provider = SequencedCriticProvider([WEAK_SOURCE_QUALITY, SUFFICIENT])
+        client = FakeClient(candidates=[RED_CROSS], filings_by_call=[[USABLE_FILING_PROPUBLICA]])
+        graph = build_graph(
+            llm_provider=provider, propublica_client=client, news_client=FakeNewsClient(articles=[RELEVANT_ARTICLE]),
+            max_investigation_retries=1,
+        )
+
+        result = graph.invoke({"user_query": "Check American Red Cross in DC"})
+
+        # 1. The planner selected the MCP-backed action.
+        action_types = [h["action_type"] for h in result["investigation_history"]]
+        assert action_types == ["verify_source_authenticity"]
+        assert result["investigation_history"][0]["status"] == "executed"
+
+        # 2. The gateway actually ran and recorded evidence in state.
+        verifications = result["mcp_source_verifications"]
+        assert len(verifications) == 1
+        assert verifications[0]["allowed"] is True
+        assert verifications[0]["domain"] == "projects.propublica.org"
+
+        # 3. That evidence reached the evidence catalog under its own
+        # deterministic MCP-00N id, alongside every other evidence type.
+        catalog_ids = {e["evidence_id"] for e in result["evidence_catalog"]}
+        assert "MCP-001" in catalog_ids
+
+        # 4. The Critic (not MCP) re-assessed and legitimately declared
+        # the evidence sufficient - the loop terminated on that basis.
+        assert provider.critic_call_count == 2
+        assert result["retry_status"] == "completed"
+        assert result["critic_assessment"]["evidence_status"] == "sufficient"
+
+        # 5. Final assessment proceeded normally afterward, exactly once.
+        assert result["status"] == "final_assessment_completed"
+        assert provider.final_assessment_call_count == 1
+        assert result["final_verdict"]["verdict"] == "favorable"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_mcp_action_never_selected_when_mcp_disabled(monkeypatch):
+    """Same weak-source-quality scenario, but with MCP left disabled
+    (the default) - the planner must fall through to `stop` rather than
+    selecting an action that would just be blocked, since Phase 11 is
+    fully optional and must not waste a bounded retry attempt."""
+    monkeypatch.delenv("AURA_MCP_ENABLED", raising=False)
+    from app.core.config import get_settings
+    get_settings.cache_clear()
+    try:
+        provider = SequencedCriticProvider([WEAK_SOURCE_QUALITY])
+        client = FakeClient(candidates=[RED_CROSS], filings_by_call=[[USABLE_FILING_PROPUBLICA]])
+        graph = build_graph(
+            llm_provider=provider, propublica_client=client, news_client=FakeNewsClient(articles=[RELEVANT_ARTICLE]),
+            max_investigation_retries=1,
+        )
+
+        result = graph.invoke({"user_query": "Check American Red Cross in DC"})
+
+        action_types = [h["action_type"] for h in result["investigation_history"]]
+        assert "verify_source_authenticity" not in action_types
+        assert result.get("mcp_source_verifications", []) == []
+        assert result["status"] == "final_assessment_completed"
+    finally:
+        get_settings.cache_clear()

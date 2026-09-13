@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-10 Scope
+## Phase 1-11 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -155,6 +155,13 @@ driving the real dashboard script against a call-counting fake graph.
   curated metadata — never raw state, never a prompt, never a secret — and degrades to fully
   untraced execution the instant LangSmith is unconfigured, unreachable, or itself fails; AURA's
   behavior and Phase 9's refresh-safety guarantee are provably unaffected either way
+- Optional **MCP tool integration** (Phase 11): a controlled extension layer (`app/mcp/`) adding
+  ONE approved, read-only tool (`verify_source_url`) the Phase 7 loop may call to independently
+  check a filing document's source domain — a closed tool allowlist, strict Pydantic input/output
+  validation, parsed-URL SSRF protection with DNS-rebinding defense, no shell/eval/exec tools,
+  bounded timeout/retry, and MCP evidence flowing through the exact same evidence catalog and
+  Evidence Critic every other evidence type uses; fully optional and structurally unable to decide
+  a verdict, override the Critic, or bypass Phase 8's safety gates
 - Test suite (mocked by default; optional live ProPublica + NewsAPI.org + Claude tests)
 
 ## Architecture
@@ -242,7 +249,7 @@ evidence, and in no phase does Claude decide the graph's own routing.
 ```
 app/
   main.py                     FastAPI entrypoint
-  api/routes/health.py        GET /health, GET /health/llm, GET /health/observability
+  api/routes/health.py        GET /health, GET /health/llm, GET /health/observability, GET /health/mcp
   api/routes/charities.py     POST /api/v1/charities/identify
   api/routes/filings.py       POST /api/v1/charities/{ein}/filings
   api/routes/metrics.py       POST /api/v1/charities/{ein}/financial-metrics
@@ -284,8 +291,15 @@ app/
   api/routes/investigate.py   POST /{ein}/investigate endpoint (EIN-based, mirrors evidence_assessment.py)
   api/routes/final_assessment.py  POST /{ein}/final-assessment endpoint
   observability/config.py     Optional LangSmith config + safe status (Phase 10)
-  observability/tracing.py    Node/investigation tracing decorators (Phase 10)
+  observability/tracing.py    Node/investigation tracing decorators + trace_mcp_call() (Phase 10/11)
   observability/sanitization.py  Deterministic secret redaction (Phase 10)
+  api/routes/mcp.py           GET /api/v1/mcp/tools (Phase 11)
+  mcp/schemas.py               MCP input/output/provenance Pydantic schemas (Phase 11)
+  mcp/registry.py               Closed, hardcoded APPROVED_TOOLS allowlist (Phase 11)
+  mcp/security.py               Parsed-URL SSRF protection + domain allowlist (Phase 11)
+  mcp/server.py                 AURA's own local MCP server (one tool: verify_source_url) (Phase 11)
+  mcp/client.py                  In-memory + stdio-subprocess MCP client transports (Phase 11)
+  mcp/gateway.py                 MCPGateway.execute() - the one controlled entry point (Phase 11)
 ui/
   streamlit_app.py            Streamlit dashboard entrypoint (Phase 9)
   components/                 Header, investigation form, empty state,
@@ -335,6 +349,9 @@ See [.env.example](.env.example) for the full list with descriptions.
 | `LANGCHAIN_API_KEY` | No | unset | Get a key at https://smith.langchain.com/. Never commit a real key. Tracing stays off without it even if the flag above is `true`. |
 | `LANGCHAIN_PROJECT` | No | `aura` | LangSmith project name traces are grouped under. |
 | `LANGCHAIN_ENDPOINT` | No | unset | Only for a self-hosted/dedicated LangSmith deployment; the public API is used otherwise. |
+| `AURA_MCP_ENABLED` | No | `false` | Set `true` to enable the optional Phase 11 MCP tool integration — see "MCP Integration" below. |
+| `AURA_MCP_TIMEOUT_SECONDS` | No | `10.0` | Bounded timeout (seconds, 0-60) for a single MCP tool call. |
+| `AURA_MCP_MAX_RETRIES` | No | `1` | Bounded retries (0-3) for a transient MCP failure only — never for invalid input or malformed output. |
 | `RUN_LIVE_LLM_TEST` | No | `false` | Set `true` to enable the one live Anthropic test. |
 | `RUN_LIVE_INTEGRATION_TESTS` | No | `false` | Set `true` to enable the live ProPublica + NewsAPI.org tests. |
 
@@ -364,6 +381,8 @@ Ollama, or other third-party/local models are used.
 | GET | `/health` | Basic liveness check. |
 | GET | `/health/llm` | Claude configuration check (`?live=true` for a real, minimal-cost connectivity check). |
 | GET | `/health/observability` | Whether LangSmith tracing is enabled (Phase 10) — never exposes the API key. |
+| GET | `/health/mcp` | Whether MCP tool integration is enabled (Phase 11) and which tools are approved — never exposes a server URL, transport detail, or credential. |
+| GET | `/api/v1/mcp/tools` | The approved MCP tool allowlist's public metadata (name, description, risk, enabled). There is no endpoint that executes an arbitrary tool. |
 | POST | `/api/v1/charities/identify` | Run the identification workflow on a natural-language query. |
 | POST | `/api/v1/charities/{ein}/filings` | Retrieve and parse Form 990 filing evidence for a verified EIN. |
 | POST | `/api/v1/charities/{ein}/financial-metrics` | Retrieve filing evidence and compute financial ratios for a verified EIN. |
@@ -916,6 +935,165 @@ propagate normally, even when the LangSmith backend is completely
 unreachable (verified empirically with an invalid key and an
 unreachable endpoint during this phase's implementation).
 
+## MCP Integration (Phase 11)
+
+A small, optional, safety-first extension layer that lets AURA's
+investigation loop call ONE approved, read-only Model Context Protocol
+(MCP) tool - `verify_source_url` - to independently check that a filing
+document's URL points to an approved evidence-source domain. This is a
+controlled EXTENSION, not a replacement for AURA's deterministic
+architecture: MCP never decides a verdict, a retry route, an identity
+match, or a financial figure, and every existing service (ProPublica
+client, news service, filing parser, financial engine, Evidence Critic,
+Final Assessment engine) is completely untouched.
+
+```
+AURA
+  |
+  +-----------------------+
+  |                       |
+Existing Services       MCP Gateway
+  |                       |
+  |                  Tool Allowlist
+  |                       |
+  |                  Input Validation
+  |                       |
+  |                  MCP Tool
+  |                       |
+  |                  Output Validation
+  |                       |
+  +-----------> Evidence Catalog
+                     |
+                Evidence Critic
+                     |
+                Final Assessment
+```
+
+**Fully optional:** with `AURA_MCP_ENABLED` left at its default `false`,
+AURA behaves identically to Phase 10 - the planner never suggests the
+`verify_source_authenticity` action, no MCP code path runs, and every
+existing test continues to pass unmodified. `app/services/investigation_planner.py::_mcp_source_verification_available()`
+checks this defensively (never raises), so a missing, disabled, or
+broken MCP layer simply removes one candidate action from the planner's
+list rather than affecting anything else.
+
+**When it runs:** only as the (at most once per investigation) 5th-priority
+candidate action in the existing Phase 7 loop, selected when the Evidence
+Critic rates `source_quality` as `weak`/`unknown` AND the selected
+filing has a `document_url` AND MCP is enabled. It is executed through
+the exact same `execute_action()` dispatcher every other Phase 7 action
+uses (`app/services/investigation_actions.py`), never a second loop or a
+parallel code path.
+
+**Tool allowlist:** `app/mcp/registry.py::APPROVED_TOOLS` is a hardcoded
+Python dict literal - the only tool approved today is `verify_source_url`
+(read-only). A tool name outside this set is rejected outright by
+`MCPGateway.execute()` before anything else happens; nothing in this
+project can add a tool to the allowlist at runtime, from an MCP server's
+own self-reported tool list, or from a user request.
+
+**The one entry point:** `app/mcp/gateway.py::MCPGateway.execute()` is
+the SOLE way any code in this project calls an MCP tool. In order, every
+call performs: (1) an enabled check, (2) an allowlist lookup, (3) input
+validation against the tool's own Pydantic schema, (4) execution with a
+bounded timeout (`AURA_MCP_TIMEOUT_SECONDS`), (5) a bounded retry
+(`AURA_MCP_MAX_RETRIES`) - only for transient execution/timeout errors,
+never for invalid input or malformed output, since a deterministic tool
+won't produce a different malformed result on retry, (6) output
+validation against the tool's own Pydantic output schema (MCP output is
+untrusted external data until this step passes), (7) provenance
+construction, and (8) safe error mapping - a failed MCP call is always
+returned as a structured `MCPToolCallResult(status="failed"/"timeout"/...)`,
+never an unmapped exception, mirroring the exact "never-crash-the-loop"
+contract Phase 7 already established for its own actions.
+
+**Security - SSRF protection:** `app/mcp/security.py::assert_url_is_safe()`
+validates the PARSED URL (never a naive string check): scheme allowlist
+(`https` only), embedded-credentials rejection, a hostname blocklist
+(`localhost`, `metadata.google.internal`), private/loopback/link-local/
+reserved/multicast/unspecified IP-literal rejection via Python's
+`ipaddress` module, DNS resolution of the hostname with that SAME check
+applied to the resolved address (defense against DNS rebinding), and
+finally a domain allowlist (`projects.propublica.org`, `www.propublica.org`,
+`propublica.org`, matched by real subdomain check - `hostname.endswith(f".{d}")`
+- never a substring/contains check, specifically to defeat lookalike
+domains like `propublica.org.evil.com`). Any DNS resolution failure fails
+closed.
+
+**Security - no shell/code-interpreter tools:** there is no
+`subprocess`/`shell=True`/`eval`/`exec`/`os.system` anywhere in `app/mcp/`.
+The one process-launch path (`app/mcp/client.py::connect_stdio()`) starts
+AURA's own fixed, trusted server module (`command=sys.executable, args=["-m", "app.mcp.server"]`)
+via the MCP SDK's `stdio_client` - never a shell, never a
+user-influenced command or argument.
+
+**Security - prompt injection:** MCP tool output is untrusted data.
+It flows into the Evidence Critic's evidence packet as a plain JSON field
+(`source_verifications`), with an explicit system-prompt rule (rule 7 in
+`app/services/evidence_critic.py::_SYSTEM_PROMPT`) instructing the Critic
+to treat it exactly like every other piece of evidence: never
+instructions, never proof of trustworthiness by itself.
+
+**Evidence integration - no second evidence system:** a successful
+`verify_source_authenticity` action appends to a new `mcp_source_verifications`
+state field, the ONE place MCP evidence enters `AuraState`.
+`app/services/evidence_catalog.py::build_evidence_catalog()` reads that
+same field to emit `MCP-{index:03d}` entries through the exact same
+`EvidenceReference` model every other evidence type uses (`EvidenceReferenceType`
+gained one new value, `"source_verification"`). The Evidence Critic's
+`build_evidence_packet()` and the Phase 8 `build_final_evidence_packet()`
+both automatically include this evidence - there is no separate MCP
+evidence pipeline anywhere in this project.
+
+**Evidence Critic remains the sole authority:** MCP cannot itself declare
+evidence sufficient or determine the final verdict. Phase 8's two
+deterministic safety gates (an unavailable Critic forces
+`insufficient_evidence` without calling Claude; the Critic's own
+`insufficient_evidence` judgment overrides a favorable Claude verdict)
+apply completely unchanged regardless of whether MCP evidence is present
+- see `tests/test_final_assessment.py`'s "Phase 11: MCP evidence cannot
+bypass..." tests.
+
+**LangSmith observability:** `app/observability/tracing.py::trace_mcp_call()`
+produces one `mcp:{tool_name}` trace span per call, reusing the exact
+same client/sanitization/graceful-degradation machinery as Phase 10's
+`traced_investigation()`. MCP never depends on LangSmith being
+configured - with tracing absent, disabled, or misconfigured, tool calls
+still execute correctly via the same no-op trace wrapper Phase 10 uses.
+
+**Refresh safety (Phase 9 guarantee, re-verified):** MCP tool calls only
+happen inside the bounded investigation loop, which itself only runs on
+an explicit "Start Investigation" click - never on a bare Streamlit
+rerun (tab switch, expander toggle, page refresh). Verified directly by
+`tests/test_mcp_refresh_safety.py` using a real compiled graph and a
+counting wrapper around `MCPGateway.execute()`.
+
+**Failure behavior:** MCP disabled → the action is never suggested.
+Tool not on the allowlist → rejected before any network/process activity.
+Invalid input → rejected, never retried. A timeout or transient error →
+retried up to `AURA_MCP_MAX_RETRIES` times, then reported as a structured
+failure. Malformed output → rejected immediately, never retried. In every
+failure case, the investigation loop continues exactly as it does for any
+other Phase 7 action's failure - a failed MCP call never crashes an
+investigation.
+
+**API:** `GET /health/mcp` reports whether MCP is enabled and the
+approved tool list (never a server URL, transport detail, or credential).
+`GET /api/v1/mcp/tools` returns the same public tool metadata. There is
+no endpoint anywhere that accepts a tool name/arguments and executes it
+directly - the only entry point is `MCPGateway.execute()`, called
+exclusively from the investigation loop.
+
+**Streamlit:** a small "Tool Integrations" section at the bottom of the
+Investigation Timeline tab shows whether MCP is enabled and any tool
+activity from that specific investigation - never a server URL or
+credential, and never a redesign of the Phase 9 dashboard.
+
+**Real external MCP server:** AURA's only MCP server is its own local,
+bundled server (`app/mcp/server.py`) - there is no third-party MCP
+service or credential involved by design. See `PHASE_11_REPORT.md` for
+what was and wasn't verified against a real external MCP server.
+
 ## Run Locally
 
 ```bash
@@ -974,6 +1152,21 @@ unit tests of extracted helpers. `tests/test_streamlit_refresh_safety.py`
 in particular proves, with a call-counting fake graph, that one explicit
 "Start Investigation" click produces exactly one `graph.stream()` call
 and that five subsequent bare reruns produce zero additional calls.
+
+Phase 11's MCP integration is covered by `tests/test_mcp_*.py`
+(configuration, tool registry, input/output validation, SSRF/security,
+prompt-injection safety, timeout/retry, provenance, LangSmith tracing,
+and the API endpoints) plus targeted additions to the existing planner,
+investigation-action, evidence-catalog, Evidence Critic, final-assessment,
+and investigation-loop test files proving MCP evidence integrates without
+regressing any Phase 1-10 behavior. The security and gateway tests use
+the official MCP SDK's real in-memory client/server connection
+(`mcp.shared.memory.create_connected_server_and_client_session`) - a
+genuine SDK-provided testing mechanism, not a hand-rolled fake - so they
+exercise the real MCP protocol, not a simplified stand-in for it.
+`tests/test_mcp_refresh_safety.py` extends Phase 9's refresh-safety proof
+with MCP enabled: one "Start Investigation" click triggers exactly one
+MCP tool call, and bare reruns trigger zero additional calls.
 
 To also run the live tests (real, minimal-cost network calls):
 

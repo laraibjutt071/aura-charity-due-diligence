@@ -17,6 +17,7 @@ InvestigationActionType = Literal[
     "search_recent_news",
     "broaden_news_search",
     "verify_identity_context",
+    "verify_source_authenticity",  # Phase 11: MCP-backed, added without removing any prior action
     "stop",
 ]
 
