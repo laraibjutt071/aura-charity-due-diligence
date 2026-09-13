@@ -1,5 +1,6 @@
 """Tests for the AURA LangGraph workflow:
-intake -> charity_lookup -> resolve_identity -> filing_fetch -> filing_select -> filing_parse.
+intake -> charity_lookup -> resolve_identity -> filing_fetch -> filing_select
+-> filing_parse -> financial_health.
 
 Both the Claude provider and the ProPublica client are injected fakes -
 this suite makes no real network or API calls.
@@ -109,7 +110,11 @@ def test_full_pipeline_verified_route_with_no_filings():
     assert result["filing_status"] == "no_filing"
     assert result["financial_evidence_status"] == "unavailable"
     assert result["financial_evidence"] is None
-    assert result["status"] == "evidence_unavailable"
+    # No evidence -> financial_health correctly reports unavailable, not a
+    # fabricated metrics set.
+    assert result["financial_metrics_status"] == "unavailable"
+    assert result["financial_metrics"] is None
+    assert result["status"] == "metrics_unavailable"
 
 
 def test_full_pipeline_verified_route_with_usable_filing():
@@ -125,7 +130,6 @@ def test_full_pipeline_verified_route_with_usable_filing():
     assert result["filing_status"] == "selected"
     assert result["selected_filing"]["filing_id"] == "53-0196605-202306"
     assert result["financial_evidence_status"] == "available"
-    assert result["status"] == "evidence_ready"
 
     evidence = result["financial_evidence"]
     assert evidence["total_revenue"] == 3217077611
@@ -133,6 +137,18 @@ def test_full_pipeline_verified_route_with_usable_filing():
     # Fields the source genuinely doesn't report must stay null, not 0.
     assert evidence["program_service_expenses"] is None
     assert "program_service_expenses" in evidence["fields_missing"]
+
+    # Phase 4: some metrics are calculable from the 6 available fields
+    # (revenue/expenses/assets/liabilities), others genuinely are not
+    # (anything needing program/management/fundraising expenses).
+    assert result["financial_metrics_status"] == "partial"
+    assert result["status"] == "metrics_partial"
+    metrics_by_key = {m["metric"]: m for m in result["financial_metrics"]["metrics"]}
+    assert metrics_by_key["revenue_expense_ratio"]["calculation_status"] == "calculated"
+    assert metrics_by_key["revenue_expense_ratio"]["value"] > 0
+    assert metrics_by_key["program_expense_ratio"]["calculation_status"] == "not_calculable"
+    assert metrics_by_key["program_expense_ratio"]["value"] is None
+    assert "program_service_expenses" in metrics_by_key["program_expense_ratio"]["calculation_reason"]
 
 
 def test_full_pipeline_ambiguous_route_skips_filing_fetch():
@@ -189,12 +205,14 @@ def test_state_preserves_user_query_and_reserved_fields_across_pipeline():
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
     assert result["user_query"] == "Check American Red Cross in DC"
-    # Fields reserved for Phase 4+ must never be fabricated by Phase 2/3 nodes.
+    # Fields reserved for Phase 5+ must never be fabricated by earlier nodes.
     assert result.get("organization") is None
-    assert result.get("financial_metrics") is None
     assert result.get("final_verdict") is None
+    assert result.get("news_items") is None
     # Phase 3 legitimately populates `filings` now (previously reserved/unused).
     assert len(result["filings"]) == 1
+    # Phase 4 legitimately populates `financial_metrics` now (previously reserved/unused).
+    assert len(result["financial_metrics"]["metrics"]) == 8
 
 
 def test_get_graph_is_cached():

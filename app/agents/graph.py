@@ -1,8 +1,9 @@
 """LangGraph foundation for AURA.
 
 Phase 1 proved the graph infrastructure compiles and executes. Phase 2
-added the charity-identification workflow. Phase 3 extends it with Form
-990 filing retrieval:
+added the charity-identification workflow. Phase 3 added Form 990 filing
+retrieval and parsing. Phase 4 adds deterministic financial ratio
+calculation:
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -14,6 +15,8 @@ added the charity-identification workflow. Phase 3 extends it with Form
                                     |
                               filing_parse
                                     |
+                              financial_health
+                                    |
                                    END
 
 `intake` converts the user's natural-language request into a structured
@@ -24,12 +27,14 @@ not_found - only `verified` proceeds to filing retrieval. `filing_fetch`
 retrieves every Form 990-family filing on record for the verified EIN;
 `filing_select` deterministically picks the best usable one (and records
 why); `filing_parse` deterministically extracts traceable financial facts
-from it. None of Phase 3's nodes use Claude or compute any ratio/score -
-see app/services/identity_resolution.py, filing_selection.py, and
-form990_parser.py for the deterministic logic itself.
+from it; `financial_health` deterministically computes ratios/metrics from
+those facts, reporting `not_calculable` (never a fabricated value) for any
+metric whose required fields the source filing didn't report. None of
+these nodes use Claude or invent a number - see
+app/services/identity_resolution.py, filing_selection.py,
+form990_parser.py, and financial_metrics.py for the deterministic logic.
 
-Phase 4+ (financial ratios/health scoring, news search, critic, retry,
-verdict) is NOT implemented here.
+Phase 5+ (news search, critic, retry, verdict) is NOT implemented here.
 """
 from functools import lru_cache
 from typing import Any, Callable, Optional, TypedDict
@@ -43,9 +48,10 @@ from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.provider import LLMProvider
 from app.schemas.charity import CharitySearchQuery, OrganizationCandidate
-from app.schemas.filing import FilingRecord
+from app.schemas.filing import FilingRecord, FinancialEvidence
 from app.services.filing_selection import select_filing
 from app.services.filing_service import fetch_filings
+from app.services.financial_metrics import compute_financial_metrics
 from app.services.form990_parser import parse_financial_evidence
 from app.services.identity_resolution import resolve_identity
 from app.services.propublica_client import ProPublicaClient
@@ -57,14 +63,16 @@ class AuraState(TypedDict, total=False):
     """Evolving state passed between AURA agent nodes.
 
     Fields from Phase 1 (`charity_name`, `ein`, `organization`,
-    `financial_metrics`, `news_items`, `evidence`, `confidence`,
-    `retry_count`, `final_verdict`) are preserved unchanged and reserved
-    for later phases. Phase 2 added `charity_query`, `candidates`,
+    `news_items`, `evidence`, `confidence`, `retry_count`,
+    `final_verdict`) are preserved unchanged and reserved for later
+    phases. Phase 2 added `charity_query`, `candidates`,
     `selected_organization`, `identity_status`, `identity_confidence`,
-    `identity_reasons`, and `errors`. Phase 3 populates the previously
-    reserved `filings` field and adds `selected_filing`, `filing_status`,
+    `identity_reasons`, and `errors`. Phase 3 populated the previously
+    reserved `filings` field and added `selected_filing`, `filing_status`,
     `filing_selection_reason`, `financial_evidence`,
     `financial_evidence_status`, `filing_errors`, and `evidence_source`.
+    Phase 4 populates the previously reserved `financial_metrics` field
+    and adds `financial_metrics_status`.
     """
 
     user_query: str
@@ -75,7 +83,6 @@ class AuraState(TypedDict, total=False):
     charity_name: Optional[str]
     ein: Optional[str]
     organization: Optional[dict[str, Any]]
-    financial_metrics: Optional[dict[str, Any]]
     news_items: Optional[list[dict[str, Any]]]
     evidence: Optional[dict[str, Any]]
     confidence: Optional[float]
@@ -99,6 +106,10 @@ class AuraState(TypedDict, total=False):
     financial_evidence_status: Optional[str]
     filing_errors: list[str]
     evidence_source: Optional[str]
+
+    # Phase 4 - financial health engine.
+    financial_metrics: Optional[dict[str, Any]]
+    financial_metrics_status: Optional[str]
 
 
 def _default_provider() -> LLMProvider:
@@ -309,6 +320,32 @@ def _filing_parse_node(state: AuraState) -> AuraState:
     }
 
 
+def _financial_health_node(state: AuraState) -> AuraState:
+    evidence_dict = state.get("financial_evidence")
+    if state.get("financial_evidence_status") != "available" or not evidence_dict:
+        logger.info("Financial health: no evidence available to compute metrics from")
+        return {
+            **state,
+            "financial_metrics": None,
+            "financial_metrics_status": "unavailable",
+            "status": "metrics_unavailable",
+        }
+
+    evidence = FinancialEvidence(**evidence_dict)
+    filing_dict = state.get("selected_filing")
+    filing = FilingRecord(**filing_dict) if filing_dict else None
+
+    result = compute_financial_metrics(evidence, filing)
+    logger.info("Financial health: metrics_status=%s", result.metrics_status)
+
+    return {
+        **state,
+        "financial_metrics": result.model_dump(),
+        "financial_metrics_status": result.metrics_status,
+        "status": f"metrics_{result.metrics_status}",
+    }
+
+
 def _route_after_intake(state: AuraState) -> str:
     return "lookup" if state.get("status") == "intake_complete" else "end"
 
@@ -330,7 +367,7 @@ def build_graph(
     llm_provider: Optional[LLMProvider] = None,
     propublica_client: Optional[ProPublicaClient] = None,
 ):
-    """Construct and compile the Phase 3 LangGraph.
+    """Construct and compile the Phase 4 LangGraph.
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -338,7 +375,7 @@ def build_graph(
                                     |                        |
                               filing_fetch                  END
                                     |
-                              filing_select -> filing_parse -> END
+                              filing_select -> filing_parse -> financial_health -> END
 
     `llm_provider` / `propublica_client` can be injected (e.g. in tests) to
     avoid depending on real credentials or the network; when omitted, the
@@ -346,6 +383,8 @@ def build_graph(
     a node actually runs (never at compile time). Both the identification
     nodes (Phase 2) and the filing nodes (Phase 3) share the same injected
     `propublica_client`, since both ultimately call the same ProPublica API.
+    `financial_health` (Phase 4) needs neither - it is pure arithmetic over
+    already-fetched state.
     """
     graph = StateGraph(AuraState)
     graph.add_node("intake", _make_intake_node(llm_provider))
@@ -354,6 +393,7 @@ def build_graph(
     graph.add_node("filing_fetch", _make_filing_fetch_node(propublica_client))
     graph.add_node("filing_select", _filing_select_node)
     graph.add_node("filing_parse", _filing_parse_node)
+    graph.add_node("financial_health", _financial_health_node)
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(
@@ -371,7 +411,8 @@ def build_graph(
         "filing_fetch", _route_after_filing_fetch, {"select": "filing_select", "end": END}
     )
     graph.add_edge("filing_select", "filing_parse")
-    graph.add_edge("filing_parse", END)
+    graph.add_edge("filing_parse", "financial_health")
+    graph.add_edge("financial_health", END)
     return graph.compile()
 
 

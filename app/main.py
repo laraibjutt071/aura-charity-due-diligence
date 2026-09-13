@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from app.api.routes.charities import router as charities_router
 from app.api.routes.filings import router as filings_router
 from app.api.routes.health import router as health_router
+from app.api.routes.metrics import router as metrics_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
@@ -35,8 +36,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AURA API",
-    description="AURA - Charity Due Diligence Agent. Phase 3: Form 990 filing intelligence.",
-    version="0.3.0",
+    description="AURA - Charity Due Diligence Agent. Phase 4: financial health engine.",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -44,3 +45,4 @@ register_exception_handlers(app)
 app.include_router(health_router)
 app.include_router(charities_router)
 app.include_router(filings_router)
+app.include_router(metrics_router)

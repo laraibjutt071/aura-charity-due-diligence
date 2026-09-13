@@ -1,0 +1,78 @@
+"""Financial metrics dashboard - Phase 4.
+
+Shows deterministically calculated ratios only. A metric whose required
+fields the source filing doesn't report is shown as "Not calculable" with
+its exact reason - never as 0%, and never with a color-coded "good/bad"
+judgment. This is still an evidence/facts screen, not a verdict screen -
+Phase 5+ owns any health scoring or donation recommendation.
+"""
+from typing import Optional
+
+import streamlit as st
+
+_METRIC_ORDER = [
+    "revenue_expense_ratio",
+    "net_surplus_deficit",
+    "asset_liability_ratio",
+    "program_expense_ratio",
+    "management_general_ratio",
+    "fundraising_expense_ratio",
+    "fundraising_cost_per_dollar_raised",
+    "grants_paid_ratio",
+]
+
+
+def _format_value(value: Optional[float], unit: str) -> str:
+    if value is None:
+        return "Not calculable"
+    if unit == "percent":
+        return f"{value:.2f}%"
+    if unit == "usd":
+        return f"${value:,.0f}"
+    return f"{value:.2f}"
+
+
+def _tile(metric: dict) -> str:
+    is_calculated = metric["calculation_status"] == "calculated"
+    display = _format_value(metric.get("value"), metric["unit"])
+    muted = "" if is_calculated else "opacity:0.55;"
+    reason_html = (
+        f'<div style="color:var(--aura-text-muted);font-size:0.72rem;margin-top:4px;">{metric["calculation_reason"]}</div>'
+        if not is_calculated and metric.get("calculation_reason")
+        else ""
+    )
+    return f"""
+        <div class="aura-card" style="padding:16px;margin-top:0;{muted}">
+            <div style="color:var(--aura-text-muted);font-size:0.75rem;
+                        text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">
+                {metric["label"]}
+            </div>
+            <div style="color:var(--aura-text-primary);font-size:1.2rem;font-weight:700;">
+                {display}
+            </div>
+            <div style="color:var(--aura-text-muted);font-size:0.7rem;margin-top:6px;">{metric["formula"]}</div>
+            {reason_html}
+        </div>
+    """
+
+
+def render_metrics_dashboard(metrics_result: dict) -> None:
+    st.markdown("**Financial Metrics** *(deterministically calculated from the evidence above - not a rating)*")
+
+    metrics_by_key = {m["metric"]: m for m in metrics_result.get("metrics", [])}
+    ordered = [metrics_by_key[k] for k in _METRIC_ORDER if k in metrics_by_key]
+
+    tiles_html = "".join(_tile(m) for m in ordered)
+    st.markdown(
+        f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">{tiles_html}</div>',
+        unsafe_allow_html=True,
+    )
+
+    calculated = sum(1 for m in ordered if m["calculation_status"] == "calculated")
+    st.markdown(
+        f'<div class="aura-chat-hint" style="margin-top:10px;">'
+        f'{calculated} of {len(ordered)} metrics were calculable from this filing - '
+        "the rest require fields ProPublica's structured data does not report for this "
+        f'form type. Source: {metrics_result.get("source", "Form 990 structured filing data")}.</div>',
+        unsafe_allow_html=True,
+    )

@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1, 2 & 3 Scope
+## Phase 1-4 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -24,25 +24,38 @@ looks up candidate organizations, and a deterministic identity-resolution
 step decides whether AURA can verify a single organization, must flag
 multiple ambiguous matches, or found nothing.
 
-**Phase 3** adds real **Form 990 Filing Intelligence**: once an organization
+**Phase 3** added real **Form 990 Filing Intelligence**: once an organization
 is verified, AURA retrieves every filing ProPublica has on record for its
 EIN, deterministically selects the best usable one (preferring recency,
 but never pretending an unprocessed filing is usable), and extracts
 traceable financial facts from it - contributions, revenue, expenses,
 assets, liabilities, and (where the specific form type reports them)
-net assets and grants paid. No ratios, health scores, news search, critic,
-retry loop, or donation verdict exist yet - those are Phase 4+.
+net assets and grants paid.
+
+**Phase 4** adds a **Financial Health Engine**: deterministic Python
+calculates ratios (program/management/fundraising expense ratios,
+fundraising cost-per-dollar-raised, revenue/expense ratio, asset/liability
+ratio, net surplus/deficit, grants-paid ratio) purely from Phase 3's
+evidence - no LLM, no invented formulas. A metric whose required fields
+the source filing doesn't report is always `not_calculable` with a stated
+reason, **never a fabricated value or a silent 0**. No health scores,
+grades, news search, critic, retry loop, or donation verdict exist yet -
+those are Phase 5+.
 
 - Natural-language → structured `CharitySearchQuery` (Claude + deterministic EIN regex)
 - Real ProPublica Nonprofit Explorer API client (`app/services/propublica_client.py`)
 - Deterministic, explainable identity resolution (EIN match → name/state similarity → confidence)
 - Real Form 990/990-EZ/990-PF filing retrieval, deterministic selection, and per-form-type parsing
   (`app/services/filing_service.py`, `filing_selection.py`, `form990_parser.py`)
-- LangGraph: `intake → charity_lookup → resolve_identity → filing_fetch → filing_select → filing_parse`,
-  with conditional routing on identity status (only `verified` proceeds to filing retrieval)
-- `POST /api/v1/charities/identify` and `POST /api/v1/charities/{ein}/filings` FastAPI endpoints
-- Streamlit chatbot wired to the real workflow, with live per-node investigation progress and
-  a financial evidence dashboard (raw figures only — no scores or judgments)
+- Deterministic financial ratio calculator (`app/services/financial_metrics.py`) - 8 metrics,
+  each with an explicit formula, its source fields, and a `calculated`/`not_calculable` status
+- LangGraph: `intake → charity_lookup → resolve_identity → filing_fetch → filing_select →
+  filing_parse → financial_health`, with conditional routing on identity status (only `verified`
+  proceeds past identification)
+- `POST /api/v1/charities/identify`, `POST /api/v1/charities/{ein}/filings`, and
+  `POST /api/v1/charities/{ein}/financial-metrics` FastAPI endpoints
+- Streamlit chatbot wired to the real workflow, with live per-node investigation progress, a
+  financial evidence dashboard, and a metrics dashboard (raw figures/ratios only — no judgments)
 - Test suite (mocked by default; optional live ProPublica + live Claude tests)
 
 ## Architecture
@@ -64,31 +77,31 @@ LangGraph     (app/agents/graph.py)
   │     ▼              ▼            (verified only)
   │  Claude       ProPublica              │
   │ (identity)    (search/EIN)            ▼
-  │                              filing_fetch ──▶ filing_select ──▶ filing_parse
-  │                                    │                │                 │
-  │                                    ▼                ▼                 ▼
-  │                              ProPublica      Deterministic      Deterministic
-  │                              (filings)        selection          Form 990
-  │                                                (no LLM)          parsing (no LLM)
+  │                              filing_fetch ──▶ filing_select ──▶ filing_parse ──▶ financial_health
+  │                                    │                │                 │                 │
+  │                                    ▼                ▼                 ▼                 ▼
+  │                              ProPublica      Deterministic      Deterministic      Deterministic
+  │                              (filings)        selection          Form 990           ratio calculator
+  │                                                (no LLM)          parsing (no LLM)    (no LLM)
 ```
 
 The Streamlit UI calls the LangGraph workflow directly in-process (same
 pattern established in Phase 1) rather than over HTTP, so the demo doesn't
 require a separate FastAPI process running; the FastAPI service independently
-exposes the identification workflow at `POST /api/v1/charities/identify` and
-filing retrieval at `POST /api/v1/charities/{ein}/filings` for
-programmatic/API consumers. All paths share the exact same graph, agents,
-and services — no logic is duplicated between them.
+exposes identification, filing retrieval, and financial metrics as their own
+endpoints for programmatic/API consumers. All paths share the exact same
+graph, agents, and services — no logic is duplicated between them.
 
 The LLM layer is abstracted behind `app.llm.provider.LLMProvider` so the rest
 of the app never depends on the Anthropic SDK directly — `AnthropicProvider`
 is the only concrete implementation, and it is the sole LLM backend for AURA.
-No other LLM vendor is used anywhere in this project. Identity resolution and
-filing selection/parsing are **deterministic Python, never an LLM call** —
-every confidence score and every extracted financial figure is explainable,
-reproducible, and traceable back to the exact source field it came from. A
-figure the source filing doesn't report is always `null`, never a guessed or
-defaulted `0`.
+No other LLM vendor is used anywhere in this project. Identity resolution,
+filing selection/parsing, and financial ratio calculation are all
+**deterministic Python, never an LLM call** — every confidence score, every
+extracted financial figure, and every computed ratio is explainable,
+reproducible, and traceable back to the exact source field(s) it came from.
+A figure or ratio the source filing can't support is always `null`
+(`not_calculable`), never a guessed or defaulted `0`.
 
 ## Project Structure
 
@@ -98,26 +111,29 @@ app/
   api/routes/health.py        GET /health, GET /health/llm
   api/routes/charities.py     POST /api/v1/charities/identify
   api/routes/filings.py       POST /api/v1/charities/{ein}/filings
+  api/routes/metrics.py       POST /api/v1/charities/{ein}/financial-metrics
   core/config.py              Centralized settings (pydantic-settings)
   core/logging.py             Structured logging setup
   core/errors.py              Error hierarchy + FastAPI exception handlers
   llm/provider.py             LLMProvider abstract interface
   llm/anthropic_provider.py   Claude implementation
-  agents/graph.py             LangGraph state + all six workflow nodes
+  agents/graph.py             LangGraph state + all seven workflow nodes
   agents/intake.py            Claude-backed NL -> CharitySearchQuery agent
   services/propublica_client.py     Real ProPublica API client (org search/lookup + filings)
   services/identity_resolution.py   Deterministic candidate matching + confidence
   services/filing_service.py        Filing fetch orchestration
   services/filing_selection.py      Deterministic "which filing to use" logic
   services/form990_parser.py        Deterministic per-form-type financial extraction
+  services/financial_metrics.py     Deterministic ratio/metric calculator
   schemas/common.py           Shared Pydantic response models
   schemas/charity.py          CharitySearchQuery, OrganizationCandidate, etc.
   schemas/filing.py           FilingRecord, FinancialEvidence, FilingSelectionResult
+  schemas/metrics.py          FinancialMetric, FinancialMetricsResult
 ui/
   streamlit_app.py            Streamlit entrypoint
   components/                 Header, chat input, empty state, activity,
                                result card, filing card, evidence dashboard,
-                               filing history, error states
+                               metrics dashboard, filing history, error states
   styles/aura.css             AURA design system
 tests/                        pytest suite
 Dockerfile / docker-compose.yml
@@ -181,6 +197,7 @@ Ollama, or other third-party/local models are used.
 | GET | `/health/llm` | Claude configuration check (`?live=true` for a real, minimal-cost connectivity check). |
 | POST | `/api/v1/charities/identify` | Run the identification workflow on a natural-language query. |
 | POST | `/api/v1/charities/{ein}/filings` | Retrieve and parse Form 990 filing evidence for a verified EIN. |
+| POST | `/api/v1/charities/{ein}/financial-metrics` | Retrieve filing evidence and compute financial ratios for a verified EIN. |
 
 Example:
 
@@ -231,6 +248,34 @@ Financial figures the source filing doesn't report are always `null` -
 never a guessed or defaulted `0`. See [PHASE_3_REPORT.md](PHASE_3_REPORT.md)
 §5-6 for exactly which fields each Form 990 variant reports.
 
+```bash
+curl -X POST http://localhost:8000/api/v1/charities/53-0196605/financial-metrics
+```
+
+Response shape (each metric's `calculation_status` is `calculated` or
+`not_calculable`):
+
+```json
+{
+  "ein": "53-0196605",
+  "organization_name": "American National Red Cross",
+  "filing_status": "selected",
+  "financial_metrics": {
+    "metrics_status": "partial",
+    "filing_freshness": "aging",
+    "metrics": [
+      {"metric": "revenue_expense_ratio", "value": 1.08, "unit": "ratio", "calculation_status": "calculated", "formula": "total_revenue / total_expenses"},
+      {"metric": "program_expense_ratio", "value": null, "unit": "percent", "calculation_status": "not_calculable", "calculation_reason": "Missing required field(s) in the source filing: program_service_expenses."}
+    ]
+  }
+}
+```
+
+A metric is never silently skipped or defaulted to 0 - it always reports
+`calculated` with a value, or `not_calculable` with the exact missing
+field(s). See [PHASE_4_REPORT.md](PHASE_4_REPORT.md) for the full list of
+8 metrics and their formulas.
+
 ## Run Locally
 
 ```bash
@@ -268,10 +313,11 @@ pytest
 
 By default, all tests run against **mocked** Anthropic and ProPublica clients
 — no network calls, no API credits consumed. This covers configuration, the
-FastAPI routes (health, charity identification, filings), the LLM provider's
-error mapping, the ProPublica client's response handling (including filing
-retrieval), identity resolution, the intake agent, filing selection, Form 990
-parsing, and the full six-node LangGraph workflow.
+FastAPI routes (health, charity identification, filings, financial metrics),
+the LLM provider's error mapping, the ProPublica client's response handling
+(including filing retrieval), identity resolution, the intake agent, filing
+selection, Form 990 parsing, the financial ratio calculator, and the full
+seven-node LangGraph workflow.
 
 To also run the live tests (real, minimal-cost network calls):
 
@@ -282,7 +328,6 @@ RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica c
 
 ## Future Phases
 
-- **Phase 4** — Financial Health (deterministic Python metric calculations)
 - **Phase 5** — News Investigation (recent controversy/risk search)
 - **Phase 6** — Critic (AI evaluation of evidence quality)
 - **Phase 7** — Agentic Retry (broader search when evidence is insufficient)

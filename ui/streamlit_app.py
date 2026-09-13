@@ -3,9 +3,12 @@
 Phase 1 established branding, layout, and the chat/activity UI shell.
 Phase 2 connected the chat input to the real charity-identification
 LangGraph workflow (intake -> charity_lookup -> resolve_identity). Phase 3
-extends the same live stream to Form 990 filing retrieval (filing_fetch ->
-filing_select -> filing_parse) - every status shown is the actual status
-the corresponding node reported, never a simulated delay.
+extended the same live stream to Form 990 filing retrieval (filing_fetch ->
+filing_select -> filing_parse). Phase 4 adds deterministic financial ratio
+calculation (financial_health) and a metrics dashboard - every status
+shown is the actual status the corresponding node reported, never a
+simulated delay, and a metric with missing inputs is always shown as
+"Not calculable," never 0.
 
 Run with:
     streamlit run ui/streamlit_app.py
@@ -28,6 +31,7 @@ from ui.components.evidence_dashboard import render_evidence_dashboard  # noqa: 
 from ui.components.filing_card import render_filing_card  # noqa: E402
 from ui.components.filing_history import render_filing_history  # noqa: E402
 from ui.components.header import render_header  # noqa: E402
+from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
 from ui.components.result_card import (  # noqa: E402
     render_ambiguous_candidates,
     render_not_found,
@@ -124,6 +128,16 @@ def _run_investigation(query: str) -> dict:
                         status.update(label="Investigation failed", state="error")
                     else:
                         st.write("○ No financial evidence available")
+
+                elif node_name == "financial_health":
+                    st.write("📊 Calculating financial metrics...")
+                    metrics_status = partial.get("financial_metrics_status")
+                    if metrics_status == "calculated":
+                        st.write("✓ All metrics calculated")
+                    elif metrics_status == "partial":
+                        st.write("✓ Some metrics calculated (others not calculable from this filing)")
+                    else:
+                        st.write("○ No metrics calculable from available evidence")
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
@@ -131,8 +145,11 @@ def _run_investigation(query: str) -> dict:
 
         final_identity = state.get("identity_status")
         evidence_status = state.get("financial_evidence_status")
-        if final_identity == "verified" and evidence_status == "available":
-            status.update(label="Financial evidence ready", state="complete")
+        metrics_status = state.get("financial_metrics_status")
+        if final_identity == "verified" and metrics_status in ("calculated", "partial"):
+            status.update(label="Financial evidence and metrics ready", state="complete")
+        elif final_identity == "verified" and evidence_status == "available":
+            status.update(label="Financial evidence ready (no metrics calculable)", state="complete")
         elif final_identity == "verified":
             status.update(label="Investigation complete (no filing evidence)", state="complete")
         elif final_identity == "ambiguous":
@@ -166,6 +183,10 @@ def _render_result(state: dict) -> None:
                 state.get("filing_selection_reason", ""),
             )
             render_evidence_dashboard(state["financial_evidence"])
+
+            if state.get("financial_metrics_status") in ("calculated", "partial"):
+                render_metrics_dashboard(state["financial_metrics"])
+
             render_filing_history(state.get("filings", []), selected_filing.get("filing_id"))
         elif financial_evidence_status == "error":
             errors = state.get("filing_errors", [])
@@ -180,7 +201,13 @@ def _render_result(state: dict) -> None:
                 unsafe_allow_html=True,
             )
 
-        render_agent_activity(active_index=3 if financial_evidence_status else 2)
+        if state.get("financial_metrics_status") is not None:
+            active_index = 4
+        elif financial_evidence_status:
+            active_index = 3
+        else:
+            active_index = 2
+        render_agent_activity(active_index=active_index)
     elif identity_status == "ambiguous":
         render_ambiguous_candidates(state.get("candidates", []))
         render_agent_activity(active_index=2)

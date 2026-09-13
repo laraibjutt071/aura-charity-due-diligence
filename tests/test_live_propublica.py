@@ -11,6 +11,7 @@ import os
 import pytest
 
 from app.services.filing_selection import select_filing
+from app.services.financial_metrics import compute_financial_metrics
 from app.services.form990_parser import parse_financial_evidence
 from app.services.propublica_client import ProPublicaClient
 
@@ -66,3 +67,44 @@ def test_live_filing_pipeline_end_to_end():
     # expose a program/management/fundraising expense breakdown.
     assert evidence.program_service_expenses is None
     assert "program_service_expenses" in evidence.fields_missing
+
+
+@pytest.mark.live_integration
+@pytest.mark.skipif(not RUN_LIVE, reason="RUN_LIVE_INTEGRATION_TESTS is not enabled")
+def test_live_financial_metrics_end_to_end():
+    """Exercises the full fetch -> select -> parse -> compute pipeline.
+
+    Confirms against real data that the ratios requiring a program/
+    management/fundraising breakdown are honestly not_calculable, while
+    metrics needing only the always-available core fields (revenue,
+    expenses, assets, liabilities) are genuinely calculated.
+    """
+    client = ProPublicaClient()
+    _organization, filings = client.get_organization_filings("53-0196605")
+    selection = select_filing(filings)
+    evidence = parse_financial_evidence(selection.selected_filing)
+
+    result = compute_financial_metrics(evidence, selection.selected_filing)
+
+    assert result.metrics_status == "partial"
+    metrics_by_key = {m.metric: m for m in result.metrics}
+    assert metrics_by_key["revenue_expense_ratio"].calculation_status == "calculated"
+    assert metrics_by_key["program_expense_ratio"].calculation_status == "not_calculable"
+
+
+@pytest.mark.live_integration
+@pytest.mark.skipif(not RUN_LIVE, reason="RUN_LIVE_INTEGRATION_TESTS is not enabled")
+def test_live_grants_paid_ratio_calculable_for_a_real_foundation():
+    """Gates Foundation Trust (Form 990-PF) genuinely reports grants paid,
+    so this ratio should be calculable where Form 990/990-EZ's version
+    is not."""
+    client = ProPublicaClient()
+    _organization, filings = client.get_organization_filings("91-1663695")
+    selection = select_filing(filings)
+    evidence = parse_financial_evidence(selection.selected_filing)
+
+    result = compute_financial_metrics(evidence, selection.selected_filing)
+
+    metrics_by_key = {m.metric: m for m in result.metrics}
+    assert metrics_by_key["grants_paid_ratio"].calculation_status == "calculated"
+    assert metrics_by_key["grants_paid_ratio"].value > 0
