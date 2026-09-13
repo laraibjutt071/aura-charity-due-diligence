@@ -4,11 +4,14 @@ Phase 1 established branding, layout, and the chat/activity UI shell.
 Phase 2 connected the chat input to the real charity-identification
 LangGraph workflow (intake -> charity_lookup -> resolve_identity). Phase 3
 extended the same live stream to Form 990 filing retrieval (filing_fetch ->
-filing_select -> filing_parse). Phase 4 adds deterministic financial ratio
-calculation (financial_health) and a metrics dashboard - every status
-shown is the actual status the corresponding node reported, never a
-simulated delay, and a metric with missing inputs is always shown as
-"Not calculable," never 0.
+filing_select -> filing_parse). Phase 4 added deterministic financial ratio
+calculation (financial_health) and a metrics dashboard. Phase 5 adds real
+recent-news investigation (news_investigation): every status shown is the
+actual status the corresponding node reported, never a simulated delay; a
+metric with missing inputs is always shown as "Not calculable," never 0;
+and news coverage always preserves whether the source reported an
+allegation or a confirmed/official finding - never upgraded to a fact,
+and never shown as a final risk judgment.
 
 Run with:
     streamlit run ui/streamlit_app.py
@@ -32,6 +35,13 @@ from ui.components.filing_card import render_filing_card  # noqa: E402
 from ui.components.filing_history import render_filing_history  # noqa: E402
 from ui.components.header import render_header  # noqa: E402
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
+from ui.components.news_timeline import (  # noqa: E402
+    render_news_evidence_list,
+    render_news_no_results,
+    render_news_partial,
+    render_news_summary_counts,
+    render_news_unavailable,
+)
 from ui.components.result_card import (  # noqa: E402
     render_ambiguous_candidates,
     render_not_found,
@@ -138,6 +148,20 @@ def _run_investigation(query: str) -> dict:
                         st.write("✓ Some metrics calculated (others not calculable from this filing)")
                     else:
                         st.write("○ No metrics calculable from available evidence")
+
+                elif node_name == "news_investigation":
+                    st.write("🔎 Searching recent news...")
+                    news_status = partial.get("news_status")
+                    if news_status == "completed":
+                        count = partial.get("news_investigation", {}).get("articles_relevant", 0)
+                        st.write(f"✓ News evidence ready ({count} relevant article(s))")
+                    elif news_status == "no_results":
+                        st.write("✓ No relevant recent news found")
+                    elif news_status == "partial":
+                        st.write("⚠ Partial news investigation")
+                    else:
+                        errors = partial.get("news_errors", [])
+                        st.write(f"✗ {errors[-1] if errors else 'News investigation unavailable.'}")
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
@@ -146,7 +170,14 @@ def _run_investigation(query: str) -> dict:
         final_identity = state.get("identity_status")
         evidence_status = state.get("financial_evidence_status")
         metrics_status = state.get("financial_metrics_status")
-        if final_identity == "verified" and metrics_status in ("calculated", "partial"):
+        news_status = state.get("news_status")
+        if final_identity == "verified" and news_status == "completed":
+            status.update(label="Investigation complete - news evidence found", state="complete")
+        elif final_identity == "verified" and news_status == "no_results":
+            status.update(label="Investigation complete - no relevant news found", state="complete")
+        elif final_identity == "verified" and news_status in ("failed", "partial"):
+            status.update(label="Investigation complete - news search incomplete", state="complete")
+        elif final_identity == "verified" and metrics_status in ("calculated", "partial"):
             status.update(label="Financial evidence and metrics ready", state="complete")
         elif final_identity == "verified" and evidence_status == "available":
             status.update(label="Financial evidence ready (no metrics calculable)", state="complete")
@@ -201,7 +232,26 @@ def _render_result(state: dict) -> None:
                 unsafe_allow_html=True,
             )
 
-        if state.get("financial_metrics_status") is not None:
+        news_status = state.get("news_status")
+        if news_status is not None:
+            st.markdown("**Recent News Investigation**")
+            investigation = state.get("news_investigation") or {}
+            render_news_summary_counts(
+                investigation.get("articles_found", 0), investigation.get("articles_relevant", 0)
+            )
+            if news_status == "completed":
+                render_news_evidence_list(state.get("news_evidence", []))
+            elif news_status == "no_results":
+                render_news_no_results()
+            elif news_status == "partial":
+                render_news_partial(state.get("news_errors", []))
+                render_news_evidence_list(state.get("news_evidence", []))
+            else:
+                render_news_unavailable(state.get("news_errors", []))
+
+        if news_status is not None:
+            active_index = 5
+        elif state.get("financial_metrics_status") is not None:
             active_index = 4
         elif financial_evidence_status:
             active_index = 3

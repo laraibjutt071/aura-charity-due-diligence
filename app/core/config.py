@@ -48,6 +48,15 @@ class Settings(BaseSettings):
     # Public API, no key required. Timeout only, kept configurable.
     propublica_timeout: float = Field(default=10.0, alias="PROPUBLICA_TIMEOUT", gt=0)
 
+    # --- News search (Phase 5) ---
+    # Optional: news investigation degrades to a clean "failed" status (not
+    # a startup error) when unset, since it's not required for Phases 1-4.
+    news_api_key: Optional[SecretStr] = Field(default=None, alias="NEWS_API_KEY")
+    news_timeout: float = Field(default=10.0, alias="NEWS_TIMEOUT", gt=0)
+    # Default of 30 matches NewsAPI.org's free "Developer" plan hard limit
+    # (articles searchable up to one month old) - see PHASE_5_REPORT.md.
+    news_lookback_days: int = Field(default=30, alias="NEWS_LOOKBACK_DAYS", gt=0)
+
     @field_validator("anthropic_api_key")
     @classmethod
     def validate_api_key_not_empty(cls, value: SecretStr) -> SecretStr:

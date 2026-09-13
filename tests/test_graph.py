@@ -1,9 +1,9 @@
 """Tests for the AURA LangGraph workflow:
 intake -> charity_lookup -> resolve_identity -> filing_fetch -> filing_select
--> filing_parse -> financial_health.
+-> filing_parse -> financial_health -> news_investigation.
 
-Both the Claude provider and the ProPublica client are injected fakes -
-this suite makes no real network or API calls.
+The Claude provider, ProPublica client, and news client are all injected
+fakes - this suite makes no real network or API calls.
 """
 import json
 
@@ -11,6 +11,7 @@ from app.agents.graph import build_graph, get_graph
 from app.llm.provider import LLMConfigStatus, LLMConnectionStatus, LLMProvider, LLMResponse
 from app.schemas.charity import OrganizationCandidate
 from app.schemas.filing import FilingRecord
+from app.schemas.news import NewsArticle
 
 
 class FakeProvider(LLMProvider):
@@ -48,6 +49,17 @@ class FakeClient:
         return self._by_ein, self._filings
 
 
+class FakeNewsClient:
+    def __init__(self, articles: list[NewsArticle] | None = None, raise_error: Exception | None = None):
+        self._articles = articles if articles is not None else []
+        self._raise_error = raise_error
+
+    def search(self, query, *, from_date, to_date, page_size=20):
+        if self._raise_error:
+            raise self._raise_error
+        return self._articles
+
+
 RED_CROSS = OrganizationCandidate(
     ein="53-0196605", name="American National Red Cross", state="DC", city="Washington", classification="501(c)(3)"
 )
@@ -72,6 +84,16 @@ USABLE_FILING = FilingRecord(
     },
 )
 
+RELEVANT_ARTICLE = NewsArticle(
+    title="American National Red Cross accused of financial misconduct",
+    description="Former employees say the organization was accused of financial misconduct.",
+    publisher="Example News",
+    published_at="2026-09-01T00:00:00Z",
+    url="https://example.com/article-1",
+    retrieved_at="2026-09-13T00:00:00Z",
+    search_query='"American National Red Cross"',
+)
+
 
 def test_graph_compiles():
     graph = build_graph()
@@ -79,7 +101,7 @@ def test_graph_compiles():
 
 
 def test_graph_handles_empty_query():
-    graph = build_graph(llm_provider=FakeProvider({}), propublica_client=FakeClient())
+    graph = build_graph(llm_provider=FakeProvider({}), propublica_client=FakeClient(), news_client=FakeNewsClient())
     result = graph.invoke({"user_query": ""})
 
     assert result["status"] == "intake_empty_query"
@@ -88,7 +110,9 @@ def test_graph_handles_empty_query():
 
 def test_intake_node_produces_structured_query():
     provider = FakeProvider({"charity_name": "American National Red Cross", "state": "DC", "ein": None})
-    graph = build_graph(llm_provider=provider, propublica_client=FakeClient(candidates=[RED_CROSS]))
+    graph = build_graph(
+        llm_provider=provider, propublica_client=FakeClient(candidates=[RED_CROSS]), news_client=FakeNewsClient()
+    )
 
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
@@ -96,9 +120,13 @@ def test_intake_node_produces_structured_query():
     assert result["charity_query"]["state"] == "DC"
 
 
-def test_full_pipeline_verified_route_with_no_filings():
+def test_full_pipeline_verified_route_with_no_filings_and_no_news():
     provider = FakeProvider({"charity_name": "American National Red Cross", "state": "DC", "ein": None})
-    graph = build_graph(llm_provider=provider, propublica_client=FakeClient(candidates=[RED_CROSS], filings=[]))
+    graph = build_graph(
+        llm_provider=provider,
+        propublica_client=FakeClient(candidates=[RED_CROSS], filings=[]),
+        news_client=FakeNewsClient(articles=[]),
+    )
 
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
@@ -114,14 +142,18 @@ def test_full_pipeline_verified_route_with_no_filings():
     # fabricated metrics set.
     assert result["financial_metrics_status"] == "unavailable"
     assert result["financial_metrics"] is None
-    assert result["status"] == "metrics_unavailable"
+    # No relevant articles -> news correctly reports no_results, not "clean".
+    assert result["news_status"] == "no_results"
+    assert result["news_evidence"] == []
+    assert result["status"] == "news_no_results"
 
 
-def test_full_pipeline_verified_route_with_usable_filing():
+def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
     provider = FakeProvider({"charity_name": "American National Red Cross", "state": "DC", "ein": None})
     graph = build_graph(
         llm_provider=provider,
         propublica_client=FakeClient(candidates=[RED_CROSS], filings=[USABLE_FILING]),
+        news_client=FakeNewsClient(articles=[RELEVANT_ARTICLE]),
     )
 
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
@@ -142,7 +174,6 @@ def test_full_pipeline_verified_route_with_usable_filing():
     # (revenue/expenses/assets/liabilities), others genuinely are not
     # (anything needing program/management/fundraising expenses).
     assert result["financial_metrics_status"] == "partial"
-    assert result["status"] == "metrics_partial"
     metrics_by_key = {m["metric"]: m for m in result["financial_metrics"]["metrics"]}
     assert metrics_by_key["revenue_expense_ratio"]["calculation_status"] == "calculated"
     assert metrics_by_key["revenue_expense_ratio"]["value"] > 0
@@ -150,15 +181,46 @@ def test_full_pipeline_verified_route_with_usable_filing():
     assert metrics_by_key["program_expense_ratio"]["value"] is None
     assert "program_service_expenses" in metrics_by_key["program_expense_ratio"]["calculation_reason"]
 
+    # Phase 5: the relevant article is turned into evidence, allegation
+    # language preserved as an allegation - never a confirmed fact.
+    assert result["news_status"] == "completed"
+    assert result["status"] == "news_completed"
+    assert len(result["news_evidence"]) == 1
+    ev = result["news_evidence"][0]
+    assert ev["match_status"] in ("strong_match", "probable_match")
+    assert ev["claim_type"] == "financial_misconduct"
+    assert ev["evidence_status"] == "reported_allegation"
+    assert result["news_investigation"]["provider"] == "NewsAPI.org"
 
-def test_full_pipeline_ambiguous_route_skips_filing_fetch():
+
+def test_news_investigation_failure_is_reported_not_hidden():
+    provider = FakeProvider({"charity_name": "American National Red Cross", "state": "DC", "ein": None})
+    from app.core.errors import NewsAPIConnectionError
+
+    graph = build_graph(
+        llm_provider=provider,
+        propublica_client=FakeClient(candidates=[RED_CROSS], filings=[]),
+        news_client=FakeNewsClient(raise_error=NewsAPIConnectionError()),
+    )
+
+    result = graph.invoke({"user_query": "Check American Red Cross in DC"})
+
+    assert result["news_status"] == "failed"
+    assert result["status"] == "news_failed"
+    assert result["news_evidence"] == []
+    assert result["news_errors"]
+
+
+def test_full_pipeline_ambiguous_route_skips_filing_and_news():
     provider = FakeProvider({"charity_name": "Red Cross", "state": None, "ein": None})
     candidates = [
         OrganizationCandidate(ein="53-0196605", name="American National Red Cross", state="DC"),
         OrganizationCandidate(ein="11-2233445", name="Red Cross of Central Ohio", state="OH"),
         OrganizationCandidate(ein="22-3344556", name="Red Cross Foundation", state="CA"),
     ]
-    graph = build_graph(llm_provider=provider, propublica_client=FakeClient(candidates=candidates))
+    graph = build_graph(
+        llm_provider=provider, propublica_client=FakeClient(candidates=candidates), news_client=FakeNewsClient()
+    )
 
     result = graph.invoke({"user_query": "Check Red Cross"})
 
@@ -166,14 +228,17 @@ def test_full_pipeline_ambiguous_route_skips_filing_fetch():
     assert result["identity_status"] == "ambiguous"
     assert result["selected_organization"] is None
     assert len(result["candidates"]) >= 2
-    # Filing retrieval must never run for an unverified identity.
+    # Filing and news retrieval must never run for an unverified identity.
     assert result.get("filing_status") is None
     assert result.get("financial_evidence") is None
+    assert result.get("news_status") is None
 
 
-def test_full_pipeline_not_found_route_skips_filing_fetch():
+def test_full_pipeline_not_found_route_skips_filing_and_news():
     provider = FakeProvider({"charity_name": "Totally Fictional Charity Name", "state": None, "ein": None})
-    graph = build_graph(llm_provider=provider, propublica_client=FakeClient(candidates=[]))
+    graph = build_graph(
+        llm_provider=provider, propublica_client=FakeClient(candidates=[]), news_client=FakeNewsClient()
+    )
 
     result = graph.invoke({"user_query": "Check Totally Fictional Charity Name"})
 
@@ -181,12 +246,13 @@ def test_full_pipeline_not_found_route_skips_filing_fetch():
     assert result["identity_status"] == "not_found"
     assert result["selected_organization"] is None
     assert result.get("filing_status") is None
+    assert result.get("news_status") is None
 
 
 def test_ein_query_uses_get_organization_not_search():
     provider = FakeProvider({"charity_name": None, "state": None, "ein": None})
     client = FakeClient(by_ein=RED_CROSS, filings=[USABLE_FILING])
-    graph = build_graph(llm_provider=provider, propublica_client=client)
+    graph = build_graph(llm_provider=provider, propublica_client=client, news_client=FakeNewsClient())
 
     result = graph.invoke({"user_query": "Check EIN 53-0196605"})
 
@@ -200,19 +266,22 @@ def test_state_preserves_user_query_and_reserved_fields_across_pipeline():
     graph = build_graph(
         llm_provider=provider,
         propublica_client=FakeClient(candidates=[RED_CROSS], filings=[USABLE_FILING]),
+        news_client=FakeNewsClient(articles=[RELEVANT_ARTICLE]),
     )
 
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
     assert result["user_query"] == "Check American Red Cross in DC"
-    # Fields reserved for Phase 5+ must never be fabricated by earlier nodes.
+    # Fields reserved for Phase 6+ must never be fabricated by earlier nodes.
     assert result.get("organization") is None
     assert result.get("final_verdict") is None
-    assert result.get("news_items") is None
+    assert result.get("evidence") is None
     # Phase 3 legitimately populates `filings` now (previously reserved/unused).
     assert len(result["filings"]) == 1
     # Phase 4 legitimately populates `financial_metrics` now (previously reserved/unused).
     assert len(result["financial_metrics"]["metrics"]) == 8
+    # Phase 5 legitimately populates `news_items` now (previously reserved/unused).
+    assert len(result["news_items"]) == 1
 
 
 def test_get_graph_is_cached():

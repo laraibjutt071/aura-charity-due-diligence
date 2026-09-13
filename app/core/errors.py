@@ -188,6 +188,78 @@ class FilingIdentityMismatchError(FilingError):
     error_code = "FILING_IDENTITY_MISMATCH"
 
 
+class OrganizationNotFoundError(AuraError):
+    """Raised when no organization record exists for a given EIN."""
+
+    status_code = 404
+    user_message = "No organization was found for this EIN."
+    error_code = "ORGANIZATION_NOT_FOUND"
+
+
+class NewsError(AuraError):
+    """Base class for errors performing a news investigation."""
+
+    status_code = 502
+    user_message = "The news search service returned an error."
+    error_code = "NEWS_ERROR"
+
+
+class NewsNotConfiguredError(NewsError):
+    """Raised when NEWS_API_KEY is not set - a real, expected condition."""
+
+    status_code = 503
+    user_message = "News search is not configured."
+    error_code = "NEWS_NOT_CONFIGURED"
+
+
+class NewsAPITimeoutError(NewsError):
+    """Raised when the news source does not respond in time."""
+
+    status_code = 504
+    user_message = "News search is temporarily unavailable. Please try again."
+    error_code = "NEWS_API_TIMEOUT"
+
+
+class NewsAPIConnectionError(NewsError):
+    """Raised when the news source cannot be reached."""
+
+    status_code = 502
+    user_message = "News search is temporarily unavailable. Please try again."
+    error_code = "NEWS_API_CONNECTION_ERROR"
+
+
+class NewsAPIAuthenticationError(NewsError):
+    """Raised when the news source rejects the configured API key."""
+
+    status_code = 401
+    user_message = "News search authentication failed. Check server configuration."
+    error_code = "NEWS_API_AUTHENTICATION_ERROR"
+
+
+class NewsAPIRateLimitError(NewsError):
+    """Raised when the news source's rate limit is exceeded."""
+
+    status_code = 429
+    user_message = "News search rate limit exceeded. Please try again shortly."
+    error_code = "NEWS_API_RATE_LIMIT"
+
+
+class NewsAPIHTTPError(NewsError):
+    """Raised when the news source returns a non-2xx HTTP status not otherwise handled."""
+
+    status_code = 502
+    user_message = "News search returned an unexpected response. Please try again."
+    error_code = "NEWS_API_HTTP_ERROR"
+
+
+class NewsMalformedResponseError(NewsError):
+    """Raised when the news source's response cannot be parsed as expected."""
+
+    status_code = 502
+    user_message = "News search returned an unexpected response. Please try again."
+    error_code = "NEWS_MALFORMED_RESPONSE"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 

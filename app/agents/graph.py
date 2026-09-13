@@ -2,8 +2,8 @@
 
 Phase 1 proved the graph infrastructure compiles and executes. Phase 2
 added the charity-identification workflow. Phase 3 added Form 990 filing
-retrieval and parsing. Phase 4 adds deterministic financial ratio
-calculation:
+retrieval and parsing. Phase 4 added deterministic financial ratio
+calculation. Phase 5 adds recent external news investigation:
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -17,24 +17,34 @@ calculation:
                                     |
                               financial_health
                                     |
+                              news_investigation
+                                    |
                                    END
 
 `intake` converts the user's natural-language request into a structured
 CharitySearchQuery via the Claude-backed intake agent. `charity_lookup`
 calls the real ProPublica Nonprofit Explorer API. `resolve_identity`
 deterministically decides whether the result is verified, ambiguous, or
-not_found - only `verified` proceeds to filing retrieval. `filing_fetch`
+not_found - only `verified` proceeds past identification. `filing_fetch`
 retrieves every Form 990-family filing on record for the verified EIN;
 `filing_select` deterministically picks the best usable one (and records
 why); `filing_parse` deterministically extracts traceable financial facts
 from it; `financial_health` deterministically computes ratios/metrics from
 those facts, reporting `not_calculable` (never a fabricated value) for any
-metric whose required fields the source filing didn't report. None of
-these nodes use Claude or invent a number - see
-app/services/identity_resolution.py, filing_selection.py,
-form990_parser.py, and financial_metrics.py for the deterministic logic.
+metric whose required fields the source filing didn't report.
+`news_investigation` runs one controlled search against the real
+NewsAPI.org for the verified organization's name, filters results to ones
+that actually appear to be about that organization, deduplicates them, and
+classifies each as a claim type + evidence status - preserving whether the
+source reports an allegation, an official finding, or a plain event; it
+never upgrades an allegation into a confirmed fact. None of these nodes
+use Claude or invent a number/fact - see app/services/identity_resolution.py,
+filing_selection.py, form990_parser.py, financial_metrics.py, and
+news_investigation.py (+ news_search.py, news_relevance.py,
+news_classification.py, news_dedup.py) for the deterministic logic.
 
-Phase 5+ (news search, critic, retry, verdict) is NOT implemented here.
+Phase 6+ (evidence critic, agentic retry, final verdict) is NOT
+implemented here.
 """
 from functools import lru_cache
 from typing import Any, Callable, Optional, TypedDict
@@ -54,25 +64,35 @@ from app.services.filing_service import fetch_filings
 from app.services.financial_metrics import compute_financial_metrics
 from app.services.form990_parser import parse_financial_evidence
 from app.services.identity_resolution import resolve_identity
+from app.services.news_investigation import investigate_news
+from app.services.news_search import NewsSearchClient
 from app.services.propublica_client import ProPublicaClient
 
 logger = get_logger("agents.graph")
+
+# Fallback used only when a news_client is injected directly (tests) and
+# application settings are deliberately not touched. Matches Settings'
+# own default (see app/core/config.py) so behavior stays consistent.
+_DEFAULT_NEWS_LOOKBACK_DAYS = 30
 
 
 class AuraState(TypedDict, total=False):
     """Evolving state passed between AURA agent nodes.
 
     Fields from Phase 1 (`charity_name`, `ein`, `organization`,
-    `news_items`, `evidence`, `confidence`, `retry_count`,
-    `final_verdict`) are preserved unchanged and reserved for later
-    phases. Phase 2 added `charity_query`, `candidates`,
-    `selected_organization`, `identity_status`, `identity_confidence`,
-    `identity_reasons`, and `errors`. Phase 3 populated the previously
-    reserved `filings` field and added `selected_filing`, `filing_status`,
+    `evidence`, `confidence`, `retry_count`, `final_verdict`) are
+    preserved unchanged and reserved for later phases. Phase 2 added
+    `charity_query`, `candidates`, `selected_organization`,
+    `identity_status`, `identity_confidence`, `identity_reasons`, and
+    `errors`. Phase 3 populated the previously reserved `filings` field
+    and added `selected_filing`, `filing_status`,
     `filing_selection_reason`, `financial_evidence`,
     `financial_evidence_status`, `filing_errors`, and `evidence_source`.
-    Phase 4 populates the previously reserved `financial_metrics` field
-    and adds `financial_metrics_status`.
+    Phase 4 populated the previously reserved `financial_metrics` field
+    and added `financial_metrics_status`. Phase 5 populates the
+    previously reserved `news_items` field (holding raw, deduplicated
+    articles) and adds `news_evidence`, `news_investigation`,
+    `news_status`, `news_errors`, and `news_search_metadata`.
     """
 
     user_query: str
@@ -83,7 +103,6 @@ class AuraState(TypedDict, total=False):
     charity_name: Optional[str]
     ein: Optional[str]
     organization: Optional[dict[str, Any]]
-    news_items: Optional[list[dict[str, Any]]]
     evidence: Optional[dict[str, Any]]
     confidence: Optional[float]
     retry_count: int
@@ -111,6 +130,14 @@ class AuraState(TypedDict, total=False):
     financial_metrics: Optional[dict[str, Any]]
     financial_metrics_status: Optional[str]
 
+    # Phase 5 - recent news & external evidence investigation.
+    news_items: list[dict[str, Any]]
+    news_evidence: list[dict[str, Any]]
+    news_investigation: Optional[dict[str, Any]]
+    news_status: Optional[str]
+    news_errors: list[str]
+    news_search_metadata: Optional[dict[str, Any]]
+
 
 def _default_provider() -> LLMProvider:
     return AnthropicProvider(get_settings())
@@ -118,6 +145,12 @@ def _default_provider() -> LLMProvider:
 
 def _default_client() -> ProPublicaClient:
     return ProPublicaClient(timeout=get_settings().propublica_timeout)
+
+
+def _default_news_client() -> NewsSearchClient:
+    settings = get_settings()
+    api_key = settings.news_api_key.get_secret_value() if settings.news_api_key else None
+    return NewsSearchClient(api_key=api_key, timeout=settings.news_timeout)
 
 
 def _make_intake_node(llm_provider: Optional[LLMProvider]) -> Callable[[AuraState], AuraState]:
@@ -346,6 +379,65 @@ def _financial_health_node(state: AuraState) -> AuraState:
     }
 
 
+def _make_news_node(news_client: Optional[NewsSearchClient]) -> Callable[[AuraState], AuraState]:
+    def news_node(state: AuraState) -> AuraState:
+        org = state.get("selected_organization") or {}
+        org_name = org.get("name")
+        if not org_name:
+            # Unreachable via normal routing (only verified identities with
+            # a real name reach here), but never search for an empty name.
+            logger.error("News investigation: no verified organization name available")
+            return {
+                **state,
+                "status": "news_failed",
+                "news_status": "failed",
+                "news_errors": [*state.get("news_errors", []), "No verified organization name available."],
+            }
+
+        try:
+            if news_client is not None:
+                # Injected (e.g. tests) - never touch application settings.
+                client = news_client
+                lookback_days = _DEFAULT_NEWS_LOOKBACK_DAYS
+            else:
+                client = _default_news_client()
+                lookback_days = get_settings().news_lookback_days
+
+            result, articles, evidence = investigate_news(
+                org_name,
+                ein=org.get("ein"),
+                city=org.get("city"),
+                client=client,
+                lookback_days=lookback_days,
+            )
+        except RuntimeError:
+            logger.error("News investigation failed: AURA is not configured")
+            return {
+                **state,
+                "status": "news_failed",
+                "news_status": "failed",
+                "news_errors": [*state.get("news_errors", []), ConfigurationError().user_message],
+            }
+
+        logger.info("News investigation: status=%s", result.status)
+        return {
+            **state,
+            "news_items": [a.model_dump() for a in articles],
+            "news_evidence": [e.model_dump() for e in evidence],
+            "news_investigation": result.model_dump(),
+            "news_status": result.status,
+            "news_errors": result.errors,
+            "news_search_metadata": {
+                "query_used": result.query_used,
+                "search_window": result.search_window.model_dump(),
+                "provider": result.provider,
+            },
+            "status": f"news_{result.status}",
+        }
+
+    return news_node
+
+
 def _route_after_intake(state: AuraState) -> str:
     return "lookup" if state.get("status") == "intake_complete" else "end"
 
@@ -366,8 +458,9 @@ def _route_after_filing_fetch(state: AuraState) -> str:
 def build_graph(
     llm_provider: Optional[LLMProvider] = None,
     propublica_client: Optional[ProPublicaClient] = None,
+    news_client: Optional[NewsSearchClient] = None,
 ):
-    """Construct and compile the Phase 4 LangGraph.
+    """Construct and compile the Phase 5 LangGraph.
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -375,16 +468,23 @@ def build_graph(
                                     |                        |
                               filing_fetch                  END
                                     |
-                              filing_select -> filing_parse -> financial_health -> END
+                              filing_select -> filing_parse -> financial_health
+                                                                    |
+                                                             news_investigation
+                                                                    |
+                                                                   END
 
-    `llm_provider` / `propublica_client` can be injected (e.g. in tests) to
-    avoid depending on real credentials or the network; when omitted, the
-    graph lazily builds real ones from application settings the first time
-    a node actually runs (never at compile time). Both the identification
-    nodes (Phase 2) and the filing nodes (Phase 3) share the same injected
-    `propublica_client`, since both ultimately call the same ProPublica API.
-    `financial_health` (Phase 4) needs neither - it is pure arithmetic over
-    already-fetched state.
+    `llm_provider` / `propublica_client` / `news_client` can be injected
+    (e.g. in tests) to avoid depending on real credentials or the network;
+    when omitted, the graph lazily builds real ones from application
+    settings the first time a node actually runs (never at compile time).
+    The identification nodes (Phase 2) and the filing nodes (Phase 3)
+    share the same injected `propublica_client`, since both ultimately
+    call the same ProPublica API. `financial_health` (Phase 4) needs
+    neither - it is pure arithmetic over already-fetched state.
+    `news_investigation` (Phase 5) only ever runs after a verified
+    identity has already produced (or failed to produce) filing/metrics
+    data - it never runs for an ambiguous or not-found identity.
     """
     graph = StateGraph(AuraState)
     graph.add_node("intake", _make_intake_node(llm_provider))
@@ -394,6 +494,7 @@ def build_graph(
     graph.add_node("filing_select", _filing_select_node)
     graph.add_node("filing_parse", _filing_parse_node)
     graph.add_node("financial_health", _financial_health_node)
+    graph.add_node("news_investigation", _make_news_node(news_client))
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(
@@ -412,7 +513,8 @@ def build_graph(
     )
     graph.add_edge("filing_select", "filing_parse")
     graph.add_edge("filing_parse", "financial_health")
-    graph.add_edge("financial_health", END)
+    graph.add_edge("financial_health", "news_investigation")
+    graph.add_edge("news_investigation", END)
     return graph.compile()
 
 
