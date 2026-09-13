@@ -11,27 +11,38 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1 & 2 Scope
+## Phase 1, 2 & 3 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
 error handling, Docker, and tests.
 
-**Phase 2** adds real **Charity Identification & Verification**: a
+**Phase 2** added real **Charity Identification & Verification**: a
 Claude-backed intake agent turns a natural-language request into a
 structured search query, a real ProPublica Nonprofit Explorer API client
 looks up candidate organizations, and a deterministic identity-resolution
 step decides whether AURA can verify a single organization, must flag
-multiple ambiguous matches, or found nothing. No filings, financial
-metrics, news search, critic, retry loop, or donation verdict exist yet —
-those are Phase 3+.
+multiple ambiguous matches, or found nothing.
+
+**Phase 3** adds real **Form 990 Filing Intelligence**: once an organization
+is verified, AURA retrieves every filing ProPublica has on record for its
+EIN, deterministically selects the best usable one (preferring recency,
+but never pretending an unprocessed filing is usable), and extracts
+traceable financial facts from it - contributions, revenue, expenses,
+assets, liabilities, and (where the specific form type reports them)
+net assets and grants paid. No ratios, health scores, news search, critic,
+retry loop, or donation verdict exist yet - those are Phase 4+.
 
 - Natural-language → structured `CharitySearchQuery` (Claude + deterministic EIN regex)
 - Real ProPublica Nonprofit Explorer API client (`app/services/propublica_client.py`)
 - Deterministic, explainable identity resolution (EIN match → name/state similarity → confidence)
-- LangGraph: `intake → charity_lookup → resolve_identity`, with conditional routing on identity status
-- `POST /api/v1/charities/identify` FastAPI endpoint
-- Streamlit chatbot wired to the real workflow, with live per-node investigation progress
+- Real Form 990/990-EZ/990-PF filing retrieval, deterministic selection, and per-form-type parsing
+  (`app/services/filing_service.py`, `filing_selection.py`, `form990_parser.py`)
+- LangGraph: `intake → charity_lookup → resolve_identity → filing_fetch → filing_select → filing_parse`,
+  with conditional routing on identity status (only `verified` proceeds to filing retrieval)
+- `POST /api/v1/charities/identify` and `POST /api/v1/charities/{ein}/filings` FastAPI endpoints
+- Streamlit chatbot wired to the real workflow, with live per-node investigation progress and
+  a financial evidence dashboard (raw figures only — no scores or judgments)
 - Test suite (mocked by default; optional live ProPublica + live Claude tests)
 
 ## Architecture
@@ -41,35 +52,43 @@ User
   │
   ▼
 Streamlit UI  (ui/streamlit_app.py)  ───┐
-  │                                     │ (in-process, same as FastAPI route)
+  │                                     │ (in-process, same as FastAPI routes)
   ▼                                     ▼
 FastAPI       (app/main.py, app/api/routes/)
   │
   ▼
 LangGraph     (app/agents/graph.py)
+  │
   │  intake ──▶ charity_lookup ──▶ resolve_identity
   │     │              │                  │
-  ▼     ▼              ▼                  ▼
-Anthropic Claude   ProPublica API   Identity Resolution
-(app/llm/)         (app/services/   (app/services/
-                    propublica_     identity_resolution.py -
-                    client.py)      deterministic, no LLM)
+  │     ▼              ▼            (verified only)
+  │  Claude       ProPublica              │
+  │ (identity)    (search/EIN)            ▼
+  │                              filing_fetch ──▶ filing_select ──▶ filing_parse
+  │                                    │                │                 │
+  │                                    ▼                ▼                 ▼
+  │                              ProPublica      Deterministic      Deterministic
+  │                              (filings)        selection          Form 990
+  │                                                (no LLM)          parsing (no LLM)
 ```
 
 The Streamlit UI calls the LangGraph workflow directly in-process (same
 pattern established in Phase 1) rather than over HTTP, so the demo doesn't
 require a separate FastAPI process running; the FastAPI service independently
-exposes the same workflow at `POST /api/v1/charities/identify` for
-programmatic/API consumers. Both paths share the exact same graph, agents,
+exposes the identification workflow at `POST /api/v1/charities/identify` and
+filing retrieval at `POST /api/v1/charities/{ein}/filings` for
+programmatic/API consumers. All paths share the exact same graph, agents,
 and services — no logic is duplicated between them.
 
 The LLM layer is abstracted behind `app.llm.provider.LLMProvider` so the rest
 of the app never depends on the Anthropic SDK directly — `AnthropicProvider`
 is the only concrete implementation, and it is the sole LLM backend for AURA.
-No other LLM vendor is used anywhere in this project. Identity resolution
-(deciding whether a match is verified/ambiguous/not_found) is **deterministic
-Python, not an LLM call** — every confidence score is explainable and
-reproducible.
+No other LLM vendor is used anywhere in this project. Identity resolution and
+filing selection/parsing are **deterministic Python, never an LLM call** —
+every confidence score and every extracted financial figure is explainable,
+reproducible, and traceable back to the exact source field it came from. A
+figure the source filing doesn't report is always `null`, never a guessed or
+defaulted `0`.
 
 ## Project Structure
 
@@ -78,21 +97,27 @@ app/
   main.py                     FastAPI entrypoint
   api/routes/health.py        GET /health, GET /health/llm
   api/routes/charities.py     POST /api/v1/charities/identify
+  api/routes/filings.py       POST /api/v1/charities/{ein}/filings
   core/config.py              Centralized settings (pydantic-settings)
   core/logging.py             Structured logging setup
   core/errors.py              Error hierarchy + FastAPI exception handlers
   llm/provider.py             LLMProvider abstract interface
   llm/anthropic_provider.py   Claude implementation
-  agents/graph.py             LangGraph state + intake/lookup/resolve nodes
+  agents/graph.py             LangGraph state + all six workflow nodes
   agents/intake.py            Claude-backed NL -> CharitySearchQuery agent
-  services/propublica_client.py     Real ProPublica Nonprofit Explorer API client
+  services/propublica_client.py     Real ProPublica API client (org search/lookup + filings)
   services/identity_resolution.py   Deterministic candidate matching + confidence
+  services/filing_service.py        Filing fetch orchestration
+  services/filing_selection.py      Deterministic "which filing to use" logic
+  services/form990_parser.py        Deterministic per-form-type financial extraction
   schemas/common.py           Shared Pydantic response models
   schemas/charity.py          CharitySearchQuery, OrganizationCandidate, etc.
+  schemas/filing.py           FilingRecord, FinancialEvidence, FilingSelectionResult
 ui/
   streamlit_app.py            Streamlit entrypoint
   components/                 Header, chat input, empty state, activity,
-                               result card, error states
+                               result card, filing card, evidence dashboard,
+                               filing history, error states
   styles/aura.css             AURA design system
 tests/                        pytest suite
 Dockerfile / docker-compose.yml
@@ -154,7 +179,8 @@ Ollama, or other third-party/local models are used.
 |---|---|---|
 | GET | `/health` | Basic liveness check. |
 | GET | `/health/llm` | Claude configuration check (`?live=true` for a real, minimal-cost connectivity check). |
-| POST | `/api/v1/charities/identify` | Run the Phase 2 identification workflow on a natural-language query. |
+| POST | `/api/v1/charities/identify` | Run the identification workflow on a natural-language query. |
+| POST | `/api/v1/charities/{ein}/filings` | Retrieve and parse Form 990 filing evidence for a verified EIN. |
 
 Example:
 
@@ -176,6 +202,34 @@ Response shape (`status` is one of `verified` / `ambiguous` / `not_found`):
   "source": "ProPublica Nonprofit Explorer"
 }
 ```
+
+```bash
+curl -X POST http://localhost:8000/api/v1/charities/53-0196605/filings
+```
+
+Response shape (`filing_status` is one of `selected` / `no_filing` /
+`unusable_filing` / `unsupported_form` / `insufficient_evidence`):
+
+```json
+{
+  "ein": "53-0196605",
+  "organization_name": "American National Red Cross",
+  "filing_status": "selected",
+  "selection_reason": "Selected the most recent usable Form 990 filing (tax year 2023) for the verified EIN.",
+  "selected_filing": {"filing_year": 2023, "form_type": "990", "document_url": "..."},
+  "financial_evidence": {
+    "total_revenue": 3217077611,
+    "total_expenses": 2971106889,
+    "program_service_expenses": null,
+    "fields_missing": ["program_service_expenses", "management_general_expenses", "..."]
+  },
+  "available_filings": ["..."]
+}
+```
+
+Financial figures the source filing doesn't report are always `null` -
+never a guessed or defaulted `0`. See [PHASE_3_REPORT.md](PHASE_3_REPORT.md)
+§5-6 for exactly which fields each Form 990 variant reports.
 
 ## Run Locally
 
@@ -214,9 +268,10 @@ pytest
 
 By default, all tests run against **mocked** Anthropic and ProPublica clients
 — no network calls, no API credits consumed. This covers configuration, the
-FastAPI routes (health + charity identification), the LLM provider's error
-mapping, the ProPublica client's response handling, identity resolution, the
-intake agent, and the full LangGraph workflow.
+FastAPI routes (health, charity identification, filings), the LLM provider's
+error mapping, the ProPublica client's response handling (including filing
+retrieval), identity resolution, the intake agent, filing selection, Form 990
+parsing, and the full six-node LangGraph workflow.
 
 To also run the live tests (real, minimal-cost network calls):
 
@@ -227,7 +282,6 @@ RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica c
 
 ## Future Phases
 
-- **Phase 3** — Filing Intelligence (real IRS/nonprofit filing retrieval)
 - **Phase 4** — Financial Health (deterministic Python metric calculations)
 - **Phase 5** — News Investigation (recent controversy/risk search)
 - **Phase 6** — Critic (AI evaluation of evidence quality)

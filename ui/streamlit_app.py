@@ -1,10 +1,11 @@
 """AURA Streamlit frontend.
 
 Phase 1 established branding, layout, and the chat/activity UI shell.
-Phase 2 connects the chat input to the real charity-identification
-LangGraph workflow (intake -> charity_lookup -> resolve_identity),
-streaming genuine per-node progress - no step is ever shown as
-successful unless the corresponding node actually reported that status.
+Phase 2 connected the chat input to the real charity-identification
+LangGraph workflow (intake -> charity_lookup -> resolve_identity). Phase 3
+extends the same live stream to Form 990 filing retrieval (filing_fetch ->
+filing_select -> filing_parse) - every status shown is the actual status
+the corresponding node reported, never a simulated delay.
 
 Run with:
     streamlit run ui/streamlit_app.py
@@ -23,6 +24,9 @@ from ui.components.activity import render_agent_activity  # noqa: E402
 from ui.components.chat import render_chat_input  # noqa: E402
 from ui.components.empty_state import render_empty_state  # noqa: E402
 from ui.components.errors import render_error_state  # noqa: E402
+from ui.components.evidence_dashboard import render_evidence_dashboard  # noqa: E402
+from ui.components.filing_card import render_filing_card  # noqa: E402
+from ui.components.filing_history import render_filing_history  # noqa: E402
 from ui.components.header import render_header  # noqa: E402
 from ui.components.result_card import (  # noqa: E402
     render_ambiguous_candidates,
@@ -89,14 +93,48 @@ def _run_investigation(query: str) -> dict:
                         st.write("⚠ Multiple possible matches found")
                     else:
                         st.write("✗ No matching organization found")
+
+                elif node_name == "filing_fetch":
+                    st.write("📄 Retrieving Form 990 filings...")
+                    node_status = partial.get("status")
+                    if node_status == "filing_fetch_complete":
+                        count = len(partial.get("filings", []))
+                        st.write(f"✓ Filings retrieved ({count})" if count else "○ No filings on record")
+                    else:
+                        errors = partial.get("filing_errors", [])
+                        st.write(f"✗ {errors[-1] if errors else 'Filing registry error.'}")
+                        status.update(label="Investigation failed", state="error")
+
+                elif node_name == "filing_select":
+                    st.write("🗂️ Selecting the best usable filing...")
+                    filing_status = partial.get("filing_status")
+                    if filing_status == "selected":
+                        st.write("✓ Usable filing selected")
+                    else:
+                        st.write(f"○ {partial.get('filing_selection_reason', 'No usable filing available.')}")
+
+                elif node_name == "filing_parse":
+                    st.write("🧮 Extracting financial evidence...")
+                    evidence_status = partial.get("financial_evidence_status")
+                    if evidence_status == "available":
+                        st.write("✓ Financial evidence ready")
+                    elif evidence_status == "error":
+                        errors = partial.get("filing_errors", [])
+                        st.write(f"✗ {errors[-1] if errors else 'Could not parse filing data.'}")
+                        status.update(label="Investigation failed", state="error")
+                    else:
+                        st.write("○ No financial evidence available")
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
             return state
 
         final_identity = state.get("identity_status")
-        if final_identity == "verified":
-            status.update(label="Investigation complete", state="complete")
+        evidence_status = state.get("financial_evidence_status")
+        if final_identity == "verified" and evidence_status == "available":
+            status.update(label="Financial evidence ready", state="complete")
+        elif final_identity == "verified":
+            status.update(label="Investigation complete (no filing evidence)", state="complete")
         elif final_identity == "ambiguous":
             status.update(label="Multiple possible matches found", state="complete")
         elif final_identity == "not_found":
@@ -114,7 +152,35 @@ def _render_result(state: dict) -> None:
         render_verified_card(
             state["selected_organization"], state.get("identity_reasons", []), state.get("identity_confidence", "LOW")
         )
-        render_agent_activity(active_index=2)
+
+        financial_evidence_status = state.get("financial_evidence_status")
+        selected_filing = state.get("selected_filing")
+        if financial_evidence_status == "available" and selected_filing:
+            st.markdown(
+                "I verified the organization and retrieved its latest available Form 990 "
+                "evidence. Here are the underlying financial facts."
+            )
+            render_filing_card(
+                state["selected_organization"].get("name"),
+                selected_filing,
+                state.get("filing_selection_reason", ""),
+            )
+            render_evidence_dashboard(state["financial_evidence"])
+            render_filing_history(state.get("filings", []), selected_filing.get("filing_id"))
+        elif financial_evidence_status == "error":
+            errors = state.get("filing_errors", [])
+            render_error_state(errors[-1] if errors else "AURA could not retrieve financial filing data.")
+        else:
+            st.markdown(
+                '<div class="aura-card aura-empty-state">'
+                '<div class="aura-empty-icon">📄</div>'
+                '<div class="aura-empty-title">No Form 990 evidence available</div>'
+                f'<div>{state.get("filing_selection_reason") or "No usable filing was found in the registry for this organization."}</div>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+        render_agent_activity(active_index=3 if financial_evidence_status else 2)
     elif identity_status == "ambiguous":
         render_ambiguous_candidates(state.get("candidates", []))
         render_agent_activity(active_index=2)
@@ -122,7 +188,7 @@ def _render_result(state: dict) -> None:
         render_not_found()
         render_agent_activity(active_index=2)
     else:
-        errors = state.get("errors", [])
+        errors = state.get("errors", []) or state.get("filing_errors", [])
         message = errors[-1] if errors else "AURA could not process that request."
         render_error_state(message)
         render_agent_activity(active_index=0)

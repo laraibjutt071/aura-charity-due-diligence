@@ -1,19 +1,34 @@
 """LangGraph foundation for AURA.
 
 Phase 1 proved the graph infrastructure compiles and executes. Phase 2
-adds the real charity-identification workflow:
+added the charity-identification workflow. Phase 3 extends it with Form
+990 filing retrieval:
 
-    START -> intake -> charity_lookup -> resolve_identity -> END
+    START -> intake -> charity_lookup -> resolve_identity
+                                              |
+                              (verified) -----+----- (ambiguous/not_found)
+                                    |                        |
+                              filing_fetch                  END
+                                    |
+                              filing_select
+                                    |
+                              filing_parse
+                                    |
+                                   END
 
 `intake` converts the user's natural-language request into a structured
 CharitySearchQuery via the Claude-backed intake agent. `charity_lookup`
 calls the real ProPublica Nonprofit Explorer API. `resolve_identity`
 deterministically decides whether the result is verified, ambiguous, or
-not_found. Conditional routing after `resolve_identity` is wired per
-identity status so later phases can redirect a "verified" charity into a
-new node (e.g. filing_fetch) without restructuring the graph.
+not_found - only `verified` proceeds to filing retrieval. `filing_fetch`
+retrieves every Form 990-family filing on record for the verified EIN;
+`filing_select` deterministically picks the best usable one (and records
+why); `filing_parse` deterministically extracts traceable financial facts
+from it. None of Phase 3's nodes use Claude or compute any ratio/score -
+see app/services/identity_resolution.py, filing_selection.py, and
+form990_parser.py for the deterministic logic itself.
 
-Phase 3+ (filing retrieval, financial metrics, news search, critic, retry,
+Phase 4+ (financial ratios/health scoring, news search, critic, retry,
 verdict) is NOT implemented here.
 """
 from functools import lru_cache
@@ -23,11 +38,15 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.intake import parse_charity_query
 from app.core.config import get_settings
-from app.core.errors import AuraError, ConfigurationError
+from app.core.errors import AuraError, ConfigurationError, FilingNotFoundError
 from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.provider import LLMProvider
 from app.schemas.charity import CharitySearchQuery, OrganizationCandidate
+from app.schemas.filing import FilingRecord
+from app.services.filing_selection import select_filing
+from app.services.filing_service import fetch_filings
+from app.services.form990_parser import parse_financial_evidence
 from app.services.identity_resolution import resolve_identity
 from app.services.propublica_client import ProPublicaClient
 
@@ -37,12 +56,15 @@ logger = get_logger("agents.graph")
 class AuraState(TypedDict, total=False):
     """Evolving state passed between AURA agent nodes.
 
-    Fields from Phase 1 (`charity_name`, `ein`, `organization`, `filings`,
+    Fields from Phase 1 (`charity_name`, `ein`, `organization`,
     `financial_metrics`, `news_items`, `evidence`, `confidence`,
     `retry_count`, `final_verdict`) are preserved unchanged and reserved
-    for later phases. Phase 2 adds `charity_query`, `candidates`,
+    for later phases. Phase 2 added `charity_query`, `candidates`,
     `selected_organization`, `identity_status`, `identity_confidence`,
-    `identity_reasons`, and `errors`.
+    `identity_reasons`, and `errors`. Phase 3 populates the previously
+    reserved `filings` field and adds `selected_filing`, `filing_status`,
+    `filing_selection_reason`, `financial_evidence`,
+    `financial_evidence_status`, `filing_errors`, and `evidence_source`.
     """
 
     user_query: str
@@ -53,7 +75,6 @@ class AuraState(TypedDict, total=False):
     charity_name: Optional[str]
     ein: Optional[str]
     organization: Optional[dict[str, Any]]
-    filings: Optional[list[dict[str, Any]]]
     financial_metrics: Optional[dict[str, Any]]
     news_items: Optional[list[dict[str, Any]]]
     evidence: Optional[dict[str, Any]]
@@ -68,6 +89,16 @@ class AuraState(TypedDict, total=False):
     identity_status: Optional[str]
     identity_confidence: Optional[str]
     identity_reasons: list[str]
+
+    # Phase 3 - Form 990 filing intelligence.
+    filings: list[dict[str, Any]]
+    selected_filing: Optional[dict[str, Any]]
+    filing_status: Optional[str]
+    filing_selection_reason: Optional[str]
+    financial_evidence: Optional[dict[str, Any]]
+    financial_evidence_status: Optional[str]
+    filing_errors: list[str]
+    evidence_source: Optional[str]
 
 
 def _default_provider() -> LLMProvider:
@@ -180,6 +211,104 @@ def _resolve_node(state: AuraState) -> AuraState:
     }
 
 
+def _make_filing_fetch_node(client: Optional[ProPublicaClient]) -> Callable[[AuraState], AuraState]:
+    def filing_fetch_node(state: AuraState) -> AuraState:
+        org = state.get("selected_organization")
+        ein = org.get("ein") if org else None
+        if not ein:
+            # Should be unreachable (a "verified" identity always carries a
+            # real EIN), but never guess a filing lookup without one.
+            logger.error("Filing fetch: no verified EIN available")
+            return {
+                **state,
+                "status": "filing_fetch_error",
+                "filing_status": "insufficient_evidence",
+                "filing_errors": [*state.get("filing_errors", []), "No verified EIN available."],
+            }
+
+        try:
+            pp_client = client or _default_client()
+            _organization, filings = fetch_filings(ein, pp_client)
+        except RuntimeError:
+            logger.error("Filing fetch failed: AURA is not configured")
+            return {
+                **state,
+                "status": "filing_fetch_error",
+                "filing_errors": [*state.get("filing_errors", []), ConfigurationError().user_message],
+            }
+        except FilingNotFoundError:
+            # A legitimate outcome, not a system failure - let filing_select
+            # turn an empty filing list into a "no_filing" status.
+            logger.info("Filing fetch: no filings on record for EIN")
+            return {**state, "filings": [], "status": "filing_fetch_complete"}
+        except AuraError as exc:
+            logger.error("Filing fetch failed: %s", type(exc).__name__)
+            return {
+                **state,
+                "status": "filing_fetch_error",
+                "filing_errors": [*state.get("filing_errors", []), exc.user_message],
+            }
+
+        logger.info("Filing fetch: %d filing(s) retrieved", len(filings))
+        return {
+            **state,
+            "filings": [f.model_dump() for f in filings],
+            "status": "filing_fetch_complete",
+        }
+
+    return filing_fetch_node
+
+
+def _filing_select_node(state: AuraState) -> AuraState:
+    filings = [FilingRecord(**f) for f in state.get("filings", [])]
+    result = select_filing(filings)
+    logger.info("Filing selection: status=%s", result.status)
+
+    return {
+        **state,
+        "filing_status": result.status,
+        "filing_selection_reason": result.selection_reason,
+        "selected_filing": result.selected_filing.model_dump() if result.selected_filing else None,
+        "status": f"filing_{result.status}",
+    }
+
+
+def _filing_parse_node(state: AuraState) -> AuraState:
+    selected_filing_dict = state.get("selected_filing")
+    if state.get("filing_status") != "selected" or not selected_filing_dict:
+        logger.info("Filing parse: no selected filing to parse")
+        return {
+            **state,
+            "financial_evidence": None,
+            "financial_evidence_status": "unavailable",
+            "evidence_source": None,
+            "status": "evidence_unavailable",
+        }
+
+    try:
+        filing = FilingRecord(**selected_filing_dict)
+        evidence = parse_financial_evidence(filing)
+    except AuraError as exc:
+        logger.error("Filing parse failed: %s", type(exc).__name__)
+        return {
+            **state,
+            "financial_evidence": None,
+            "financial_evidence_status": "error",
+            "evidence_source": None,
+            "filing_errors": [*state.get("filing_errors", []), exc.user_message],
+            "status": "evidence_error",
+        }
+
+    logger.info("Filing parse: financial evidence ready")
+    return {
+        **state,
+        "financial_evidence": evidence.model_dump(),
+        "financial_evidence_status": "available",
+        "evidence_source": evidence.source,
+        "status": "evidence_ready",
+    }
+
+
 def _route_after_intake(state: AuraState) -> str:
     return "lookup" if state.get("status") == "intake_complete" else "end"
 
@@ -189,26 +318,42 @@ def _route_after_lookup(state: AuraState) -> str:
 
 
 def _route_after_resolve(state: AuraState) -> str:
-    return state.get("identity_status") or "not_found"
+    identity_status = state.get("identity_status") or "not_found"
+    return "filing_fetch" if identity_status == "verified" else "end"
+
+
+def _route_after_filing_fetch(state: AuraState) -> str:
+    return "end" if state.get("status") == "filing_fetch_error" else "select"
 
 
 def build_graph(
     llm_provider: Optional[LLMProvider] = None,
     propublica_client: Optional[ProPublicaClient] = None,
 ):
-    """Construct and compile the Phase 2 LangGraph.
+    """Construct and compile the Phase 3 LangGraph.
 
-    START -> intake -> charity_lookup -> resolve_identity -> END
+    START -> intake -> charity_lookup -> resolve_identity
+                                              |
+                              (verified) -----+----- (ambiguous/not_found)
+                                    |                        |
+                              filing_fetch                  END
+                                    |
+                              filing_select -> filing_parse -> END
 
     `llm_provider` / `propublica_client` can be injected (e.g. in tests) to
     avoid depending on real credentials or the network; when omitted, the
     graph lazily builds real ones from application settings the first time
-    a node actually runs (never at compile time).
+    a node actually runs (never at compile time). Both the identification
+    nodes (Phase 2) and the filing nodes (Phase 3) share the same injected
+    `propublica_client`, since both ultimately call the same ProPublica API.
     """
     graph = StateGraph(AuraState)
     graph.add_node("intake", _make_intake_node(llm_provider))
     graph.add_node("charity_lookup", _make_lookup_node(propublica_client))
     graph.add_node("resolve_identity", _resolve_node)
+    graph.add_node("filing_fetch", _make_filing_fetch_node(propublica_client))
+    graph.add_node("filing_select", _filing_select_node)
+    graph.add_node("filing_parse", _filing_parse_node)
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(
@@ -220,8 +365,13 @@ def build_graph(
     graph.add_conditional_edges(
         "resolve_identity",
         _route_after_resolve,
-        {"verified": END, "ambiguous": END, "not_found": END},
+        {"filing_fetch": "filing_fetch", "end": END},
     )
+    graph.add_conditional_edges(
+        "filing_fetch", _route_after_filing_fetch, {"select": "filing_select", "end": END}
+    )
+    graph.add_edge("filing_select", "filing_parse")
+    graph.add_edge("filing_parse", END)
     return graph.compile()
 
 

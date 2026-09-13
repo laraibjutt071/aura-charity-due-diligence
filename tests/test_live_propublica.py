@@ -10,6 +10,8 @@ import os
 
 import pytest
 
+from app.services.filing_selection import select_filing
+from app.services.form990_parser import parse_financial_evidence
 from app.services.propublica_client import ProPublicaClient
 
 RUN_LIVE = os.getenv("RUN_LIVE_INTEGRATION_TESTS", "false").lower() == "true"
@@ -34,3 +36,33 @@ def test_live_name_search_returns_results():
 
     assert len(results) > 0
     assert all(r.ein for r in results)
+
+
+@pytest.mark.live_integration
+@pytest.mark.skipif(not RUN_LIVE, reason="RUN_LIVE_INTEGRATION_TESTS is not enabled")
+def test_live_filing_pipeline_end_to_end():
+    """Exercises fetch -> select -> parse against the real API.
+
+    At the time this was written, the Red Cross's most recent filing
+    (2024) had no structured data yet, so this also verifies the real
+    "newest filing unusable, fall back to next" selection path - not just
+    a synthetic one. Assertions are loose enough to tolerate the source
+    eventually processing that filing.
+    """
+    client = ProPublicaClient()
+    organization, filings = client.get_organization_filings("53-0196605")
+
+    assert organization is not None
+    assert len(filings) > 5  # Red Cross has filed for many years.
+
+    selection = select_filing(filings)
+    assert selection.status == "selected"
+    assert selection.selected_filing.form_type == "990"
+
+    evidence = parse_financial_evidence(selection.selected_filing)
+    assert evidence.total_revenue is not None
+    assert evidence.total_revenue > 0
+    # Verified live: ProPublica's structured extract genuinely does not
+    # expose a program/management/fundraising expense breakdown.
+    assert evidence.program_service_expenses is None
+    assert "program_service_expenses" in evidence.fields_missing

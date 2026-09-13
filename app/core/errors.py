@@ -17,6 +17,7 @@ class AuraError(Exception):
 
     status_code = 500
     user_message = "An unexpected error occurred."
+    error_code: str | None = None
 
     def __init__(self, user_message: str | None = None, *, log_detail: str | None = None):
         self.user_message = user_message or self.user_message
@@ -115,6 +116,78 @@ class CharityLookupResponseError(CharityLookupError):
     user_message = "Charity registry returned an unexpected response. Please try again."
 
 
+class InvalidEINError(AuraError):
+    """Raised when a request supplies an EIN that isn't a valid 9-digit number."""
+
+    status_code = 400
+    user_message = "Please provide a valid 9-digit EIN (e.g. 53-0196605)."
+    error_code = "INVALID_EIN"
+
+
+class FilingError(AuraError):
+    """Base class for errors retrieving/parsing Form 990 filing evidence."""
+
+    status_code = 502
+    user_message = "The filing registry returned an error."
+    error_code = "FILING_ERROR"
+
+
+class FilingNotFoundError(FilingError):
+    """Raised when the organization has no filings on record."""
+
+    status_code = 404
+    user_message = "No Form 990 filings were found for this organization."
+    error_code = "FILING_NOT_FOUND"
+
+
+class FilingAPITimeoutError(FilingError):
+    """Raised when the filing source does not respond in time."""
+
+    status_code = 504
+    user_message = "Filing registry is temporarily unavailable. Please try again."
+    error_code = "FILING_API_TIMEOUT"
+
+
+class FilingAPIConnectionError(FilingError):
+    """Raised when the filing source cannot be reached."""
+
+    status_code = 502
+    user_message = "Filing registry is temporarily unavailable. Please try again."
+    error_code = "FILING_API_CONNECTION_ERROR"
+
+
+class FilingAPIHTTPError(FilingError):
+    """Raised when the filing source returns a non-2xx HTTP status."""
+
+    status_code = 502
+    user_message = "Filing registry returned an unexpected response. Please try again."
+    error_code = "FILING_API_HTTP_ERROR"
+
+
+class FilingMalformedResponseError(FilingError):
+    """Raised when the filing source's response cannot be parsed as expected."""
+
+    status_code = 502
+    user_message = "Filing registry returned an unexpected response. Please try again."
+    error_code = "FILING_MALFORMED_RESPONSE"
+
+
+class FilingParseError(FilingError):
+    """Raised when a selected filing's financial data cannot be parsed."""
+
+    status_code = 500
+    user_message = "AURA could not parse the financial filing data."
+    error_code = "FILING_PARSE_ERROR"
+
+
+class FilingIdentityMismatchError(FilingError):
+    """Raised when filing data's EIN does not match the verified organization."""
+
+    status_code = 502
+    user_message = "Filing data did not match the verified organization. Please try again."
+    error_code = "FILING_IDENTITY_MISMATCH"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 
@@ -127,10 +200,10 @@ def register_exception_handlers(app: FastAPI) -> None:
             type(exc).__name__,
             exc.log_detail or "n/a",
         )
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"error": type(exc).__name__, "message": exc.user_message},
-        )
+        content = {"error": type(exc).__name__, "message": exc.user_message}
+        if exc.error_code:
+            content["error_code"] = exc.error_code
+        return JSONResponse(status_code=exc.status_code, content=content)
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
