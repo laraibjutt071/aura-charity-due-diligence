@@ -44,6 +44,10 @@ from ui.components.evidence_dashboard import render_evidence_dashboard  # noqa: 
 from ui.components.filing_card import render_filing_card  # noqa: E402
 from ui.components.filing_history import render_filing_history  # noqa: E402
 from ui.components.header import render_header  # noqa: E402
+from ui.components.investigation_card import (  # noqa: E402
+    render_investigation_history,
+    render_investigation_summary,
+)
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
 from ui.components.news_timeline import (  # noqa: E402
     render_news_evidence_list,
@@ -174,7 +178,8 @@ def _run_investigation(query: str) -> dict:
                         st.write(f"✗ {errors[-1] if errors else 'News investigation unavailable.'}")
 
                 elif node_name == "evidence_critic":
-                    st.write("🧠 AURA is reviewing the evidence...")
+                    attempt_label = f" (attempt {partial.get('retry_count', 0) + 1})" if partial.get("retry_count") else ""
+                    st.write(f"🧠 AURA is reviewing the evidence{attempt_label}...")
                     critic_status = partial.get("critic_status")
                     if critic_status == "completed":
                         evidence_status = partial.get("critic_assessment", {}).get("evidence_status")
@@ -182,6 +187,25 @@ def _run_investigation(query: str) -> dict:
                     else:
                         errors = partial.get("critic_errors", [])
                         st.write(f"✗ {errors[-1] if errors else 'Evidence assessment unavailable.'}")
+
+                elif node_name == "retry_decision":
+                    retry_status = partial.get("retry_status")
+                    if retry_status == "action_selected":
+                        action = partial.get("selected_action", {})
+                        st.write(f"🔁 Self-correction: investigating further ({action.get('action_type', '')})")
+                    else:
+                        st.write("✓ Self-correction loop decided no further investigation is needed")
+
+                elif node_name == "investigation_action":
+                    result = partial.get("last_action_result", {})
+                    action_label = result.get("action_type", "action")
+                    result_status = result.get("status")
+                    if result_status == "executed":
+                        st.write(f"✓ {action_label}: new evidence found")
+                    elif result_status == "no_new_evidence":
+                        st.write(f"○ {action_label}: no new evidence found")
+                    else:
+                        st.write(f"✗ {action_label}: {result.get('error') or 'action failed'}")
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
@@ -192,7 +216,10 @@ def _run_investigation(query: str) -> dict:
         metrics_status = state.get("financial_metrics_status")
         news_status = state.get("news_status")
         critic_status = state.get("critic_status")
-        if final_identity == "verified" and critic_status == "completed":
+        retry_status = state.get("retry_status")
+        if final_identity == "verified" and retry_status in ("completed", "max_retries_reached", "stopped"):
+            status.update(label="Investigation complete (self-correction loop finished)", state="complete")
+        elif final_identity == "verified" and critic_status == "completed":
             status.update(label="Evidence assessment complete", state="complete")
         elif final_identity == "verified" and critic_status == "unavailable":
             status.update(label="Investigation complete - evidence assessment unavailable", state="complete")
@@ -287,7 +314,14 @@ def _render_result(state: dict) -> None:
             else:
                 render_critic_unavailable(state.get("critic_errors", []))
 
-        if critic_status is not None:
+        retry_status = state.get("retry_status")
+        if retry_status is not None:
+            render_investigation_history(state.get("investigation_history", []))
+            render_investigation_summary(state)
+
+        if retry_status is not None:
+            active_index = 7
+        elif critic_status is not None:
             active_index = 6
         elif news_status is not None:
             active_index = 5

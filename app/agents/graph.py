@@ -52,7 +52,28 @@ score, and never a re-interpretation of a missing figure as zero or an
 allegation as a proven fact. The response is schema-validated and scanned
 for hallucinated URLs/EINs before being trusted at all.
 
-Phase 7+ (agentic retry, final verdict) is NOT implemented here.
+Phase 7 turns the pipeline from a straight line into a bounded,
+self-correcting loop:
+
+    evidence_critic -> retry_decision -> investigation_action -> evidence_critic -> ...
+                              |
+                              +-> END (sufficient / max retries / no safe action / critic unavailable)
+
+`retry_decision` reads only `critic_assessment`'s *structured* fields
+(never free text as an instruction) and deterministically decides whether
+another investigation action is justified - Claude never controls graph
+routing. `investigation_action` executes exactly one allowlisted action
+(see app/schemas/investigation.py and app/services/investigation_planner.py
+/investigation_actions.py) by reusing the existing Phase 3/5 filing/news
+services - no second ProPublica or NewsAPI.org client, no arbitrary URL or
+command execution. Every action's result is verified (new evidence found
+vs. `no_new_evidence` vs. `failed`) before the loop continues, the retry
+count is hard-bounded by `AURA_MAX_INVESTIGATION_RETRIES`, and each action
+type may run at most once per investigation - both guarantee the loop
+terminates. `final_verdict` remains reserved and unpopulated; Phase 7
+never produces a donation recommendation or risk score.
+
+Phase 8+ (final verdict) is NOT implemented here.
 """
 from functools import lru_cache
 from typing import Any, Callable, Optional, TypedDict
@@ -66,13 +87,17 @@ from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.provider import LLMProvider
 from app.schemas.charity import CharitySearchQuery, OrganizationCandidate
+from app.schemas.critic import CriticAssessment
 from app.schemas.filing import FilingRecord, FinancialEvidence
+from app.schemas.investigation import InvestigationAction
+from app.services.evidence_critic import assess_evidence, build_evidence_packet
 from app.services.filing_selection import select_filing
 from app.services.filing_service import fetch_filings
 from app.services.financial_metrics import compute_financial_metrics
 from app.services.form990_parser import parse_financial_evidence
-from app.services.evidence_critic import assess_evidence, build_evidence_packet
 from app.services.identity_resolution import resolve_identity
+from app.services.investigation_actions import execute_action
+from app.services.investigation_planner import select_investigation_action
 from app.services.news_investigation import investigate_news
 from app.services.news_search import NewsSearchClient
 from app.services.propublica_client import ProPublicaClient
@@ -89,8 +114,9 @@ class AuraState(TypedDict, total=False):
     """Evolving state passed between AURA agent nodes.
 
     Fields from Phase 1 (`charity_name`, `ein`, `organization`,
-    `evidence`, `confidence`, `retry_count`, `final_verdict`) are
-    preserved unchanged and reserved for later phases. Phase 2 added
+    `evidence`, `confidence`, `final_verdict`) are preserved unchanged and
+    reserved for later phases. `retry_count` was also reserved since
+    Phase 1 and is now genuinely used - see Phase 7 below. Phase 2 added
     `charity_query`, `candidates`, `selected_organization`,
     `identity_status`, `identity_confidence`, `identity_reasons`, and
     `errors`. Phase 3 populated the previously reserved `filings` field
@@ -102,7 +128,11 @@ class AuraState(TypedDict, total=False):
     previously reserved `news_items` field (holding raw, deduplicated
     articles) and added `news_evidence`, `news_investigation`,
     `news_status`, `news_errors`, and `news_search_metadata`. Phase 6
-    adds `critic_assessment`, `critic_status`, and `critic_errors`.
+    added `critic_assessment`, `critic_status`, and `critic_errors`.
+    Phase 7 genuinely populates the previously reserved `retry_count`
+    field and adds `max_retries`, `retry_status`, `retry_reason`,
+    `selected_action`, `investigation_history`, `last_action_result`,
+    `retry_errors`, and `investigation_complete`.
     """
 
     user_query: str
@@ -115,7 +145,6 @@ class AuraState(TypedDict, total=False):
     organization: Optional[dict[str, Any]]
     evidence: Optional[dict[str, Any]]
     confidence: Optional[float]
-    retry_count: int
     final_verdict: Optional[str]
 
     # Phase 2 - charity identification.
@@ -152,6 +181,17 @@ class AuraState(TypedDict, total=False):
     critic_assessment: Optional[dict[str, Any]]
     critic_status: Optional[str]
     critic_errors: list[str]
+
+    # Phase 7 - agentic investigation & self-correction loop.
+    retry_count: int
+    max_retries: int
+    retry_status: Optional[str]
+    retry_reason: Optional[str]
+    selected_action: Optional[dict[str, Any]]
+    investigation_history: list[dict[str, Any]]
+    last_action_result: Optional[dict[str, Any]]
+    retry_errors: list[str]
+    investigation_complete: bool
 
 
 def _default_provider() -> LLMProvider:
@@ -507,6 +547,121 @@ def _make_critic_node(llm_provider: Optional[LLMProvider]) -> Callable[[AuraStat
     return critic_node
 
 
+def _make_retry_decision_node(max_retries: Optional[int]) -> Callable[[AuraState], AuraState]:
+    def retry_decision_node(state: AuraState) -> AuraState:
+        effective_max_retries = max_retries if max_retries is not None else get_settings().aura_max_investigation_retries
+        retry_count = state.get("retry_count", 0)
+        history = state.get("investigation_history", [])
+        base_updates = {
+            "retry_count": retry_count,
+            "investigation_history": history,
+            "retry_errors": state.get("retry_errors", []),
+            "max_retries": effective_max_retries,
+        }
+
+        if state.get("critic_status") != "completed":
+            logger.info("Retry decision: evidence critic unavailable; stopping safely")
+            return {
+                **state,
+                **base_updates,
+                "retry_status": "stopped",
+                "retry_reason": "The evidence critic is unavailable, so no further investigation can be safely decided.",
+                "investigation_complete": True,
+                "status": "investigation_stopped",
+            }
+
+        assessment = CriticAssessment(**state["critic_assessment"])
+
+        if assessment.evidence_status == "sufficient":
+            logger.info("Retry decision: evidence is sufficient")
+            return {
+                **state,
+                **base_updates,
+                "retry_status": "completed",
+                "retry_reason": "The evidence critic assessed the evidence as sufficient.",
+                "investigation_complete": True,
+                "status": "investigation_completed",
+            }
+
+        if retry_count >= effective_max_retries:
+            logger.info("Retry decision: max retries reached (%d)", effective_max_retries)
+            return {
+                **state,
+                **base_updates,
+                "retry_status": "max_retries_reached",
+                "retry_reason": f"Reached the maximum of {effective_max_retries} investigation retries.",
+                "investigation_complete": True,
+                "status": "investigation_max_retries_reached",
+            }
+
+        action = select_investigation_action(assessment, dict(state), history)
+
+        if action.action_type == "stop":
+            logger.info("Retry decision: no safe action available")
+            return {
+                **state,
+                **base_updates,
+                "retry_status": "stopped",
+                "retry_reason": action.reason,
+                "investigation_complete": True,
+                "status": "investigation_stopped",
+            }
+
+        logger.info("Retry decision: selected action=%s", action.action_type)
+        return {
+            **state,
+            **base_updates,
+            "retry_status": "action_selected",
+            "retry_reason": action.reason,
+            "selected_action": action.model_dump(),
+            "investigation_complete": False,
+            "status": "investigation_action_selected",
+        }
+
+    return retry_decision_node
+
+
+def _make_investigation_action_node(
+    propublica_client: Optional[ProPublicaClient], news_client: Optional[NewsSearchClient]
+) -> Callable[[AuraState], AuraState]:
+    def investigation_action_node(state: AuraState) -> AuraState:
+        action = InvestigationAction(**state["selected_action"])
+        attempt = state.get("retry_count", 0) + 1
+
+        try:
+            pp_client = propublica_client or _default_client()
+            n_client = news_client or _default_news_client()
+            result, updates = execute_action(action, dict(state), attempt, pp_client, n_client)
+        except RuntimeError:
+            logger.error("Investigation action failed: AURA is not configured")
+            return {
+                **state,
+                "retry_count": attempt,
+                "retry_errors": [*state.get("retry_errors", []), ConfigurationError().user_message],
+                "status": "investigation_action_failed",
+            }
+        except AuraError as exc:
+            logger.error("Investigation action failed: %s", type(exc).__name__)
+            return {
+                **state,
+                "retry_count": attempt,
+                "retry_errors": [*state.get("retry_errors", []), exc.user_message],
+                "status": "investigation_action_failed",
+            }
+
+        logger.info("Investigation action: attempt=%d status=%s", attempt, result.status)
+        return {
+            **state,
+            **updates,
+            "retry_count": attempt,
+            "investigation_history": [*state.get("investigation_history", []), result.model_dump()],
+            "last_action_result": result.model_dump(),
+            "status": f"investigation_action_{result.status}",
+        }
+
+    return investigation_action_node
+
+
 def _route_after_intake(state: AuraState) -> str:
     return "lookup" if state.get("status") == "intake_complete" else "end"
 
@@ -524,12 +679,17 @@ def _route_after_filing_fetch(state: AuraState) -> str:
     return "end" if state.get("status") == "filing_fetch_error" else "select"
 
 
+def _route_after_retry_decision(state: AuraState) -> str:
+    return "execute" if state.get("retry_status") == "action_selected" else "end"
+
+
 def build_graph(
     llm_provider: Optional[LLMProvider] = None,
     propublica_client: Optional[ProPublicaClient] = None,
     news_client: Optional[NewsSearchClient] = None,
+    max_investigation_retries: Optional[int] = None,
 ):
-    """Construct and compile the Phase 6 LangGraph.
+    """Construct and compile the Phase 7 LangGraph.
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -543,23 +703,32 @@ def build_graph(
                                                                     |
                                                               evidence_critic
                                                                     |
-                                                                   END
+                                                             retry_decision
+                                                              /          \
+                                                    (action_selected)   (else)
+                                                            |              \
+                                                  investigation_action     END
+                                                            |
+                                                     evidence_critic (loop)
 
     `llm_provider` / `propublica_client` / `news_client` can be injected
     (e.g. in tests) to avoid depending on real credentials or the network;
     when omitted, the graph lazily builds real ones from application
     settings the first time a node actually runs (never at compile time).
-    The identification nodes (Phase 2) and the filing nodes (Phase 3)
-    share the same injected `propublica_client`, since both ultimately
-    call the same ProPublica API. `financial_health` (Phase 4) needs
+    The identification nodes (Phase 2), the filing nodes (Phase 3), and
+    the Phase 7 investigation action node all share the same injected
+    `propublica_client`/`news_client`, since they ultimately call the same
+    ProPublica/NewsAPI.org clients. `financial_health` (Phase 4) needs
     neither - it is pure arithmetic over already-fetched state.
-    `news_investigation` (Phase 5) only ever runs after a verified
-    identity has already produced (or failed to produce) filing/metrics
-    data - it never runs for an ambiguous or not-found identity.
-    `evidence_critic` (Phase 6) reuses `llm_provider` - the same Claude
-    provider `intake` used - since both ultimately call the same
-    AnthropicProvider; it always runs after `news_investigation` (no new
-    conditional needed, since that branch is already verified-only).
+    `evidence_critic` (Phase 6) reuses `llm_provider`.
+
+    `retry_decision` (Phase 7) makes a purely deterministic Python
+    decision from `critic_assessment`'s structured fields - Claude never
+    controls graph routing. It loops back to `evidence_critic` only after
+    `investigation_action` has executed one allowlisted action; the loop
+    is bounded by `max_investigation_retries` (defaults to
+    `AURA_MAX_INVESTIGATION_RETRIES`) and by each action type being
+    attempted at most once, both of which guarantee termination.
     """
     graph = StateGraph(AuraState)
     graph.add_node("intake", _make_intake_node(llm_provider))
@@ -571,6 +740,10 @@ def build_graph(
     graph.add_node("financial_health", _financial_health_node)
     graph.add_node("news_investigation", _make_news_node(news_client))
     graph.add_node("evidence_critic", _make_critic_node(llm_provider))
+    graph.add_node("retry_decision", _make_retry_decision_node(max_investigation_retries))
+    graph.add_node(
+        "investigation_action", _make_investigation_action_node(propublica_client, news_client)
+    )
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(
@@ -591,7 +764,13 @@ def build_graph(
     graph.add_edge("filing_parse", "financial_health")
     graph.add_edge("financial_health", "news_investigation")
     graph.add_edge("news_investigation", "evidence_critic")
-    graph.add_edge("evidence_critic", END)
+    graph.add_edge("evidence_critic", "retry_decision")
+    graph.add_conditional_edges(
+        "retry_decision",
+        _route_after_retry_decision,
+        {"execute": "investigation_action", "end": END},
+    )
+    graph.add_edge("investigation_action", "evidence_critic")
     return graph.compile()
 
 

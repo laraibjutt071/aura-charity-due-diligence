@@ -12,7 +12,7 @@ from app.core.config import get_settings
 def test_ui_components_source_is_valid_python():
     components_dir = Path(__file__).resolve().parent.parent / "ui" / "components"
     for py_file in components_dir.glob("*.py"):
-        ast.parse(py_file.read_text())
+        ast.parse(py_file.read_text(encoding="utf-8"))
 
 
 @pytest.fixture

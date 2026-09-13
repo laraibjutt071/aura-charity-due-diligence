@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     # (articles searchable up to one month old) - see PHASE_5_REPORT.md.
     news_lookback_days: int = Field(default=30, alias="NEWS_LOOKBACK_DAYS", gt=0)
 
+    # --- Agentic investigation loop (Phase 7) ---
+    # Hard bound on how many additional investigation actions the loop may
+    # take after the initial Evidence Critic assessment. With this default,
+    # at most 3 Critic calls occur per investigation (1 initial + 2 retries)
+    # - see PHASE_7_REPORT.md "Cost Control".
+    aura_max_investigation_retries: int = Field(
+        default=2, alias="AURA_MAX_INVESTIGATION_RETRIES", ge=0, le=10
+    )
+
     @field_validator("anthropic_api_key")
     @classmethod
     def validate_api_key_not_empty(cls, value: SecretStr) -> SecretStr:

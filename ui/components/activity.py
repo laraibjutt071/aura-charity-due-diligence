@@ -12,7 +12,7 @@ PIPELINE_STEPS = [
     "Financial Calculator",
     "News Search",
     "Critic",
-    "Evidence Check",
+    "Self-Correction Loop",
     "Verification",
     "Final Verdict",
 ]

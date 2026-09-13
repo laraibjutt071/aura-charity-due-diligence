@@ -171,8 +171,20 @@ def test_full_pipeline_verified_route_with_no_filings_and_no_news():
     # Phase 6: the critic still runs and completes even when upstream
     # evidence is sparse - it reports that fact, it doesn't get skipped.
     assert result["critic_status"] == "completed"
-    assert result["status"] == "critic_completed"
     assert result["critic_assessment"]["evidence_status"] == "needs_more_evidence"
+    # Phase 7: sparse evidence with no genuinely new evidence available
+    # (no filings ever appear, no news ever appears) drives the loop to its
+    # hard retry bound rather than looping forever or fabricating evidence.
+    assert result["status"] == "investigation_max_retries_reached"
+    assert result["retry_status"] == "max_retries_reached"
+    assert result["retry_count"] == result["max_retries"] == 2
+    assert result["investigation_complete"] is True
+    assert len(result["investigation_history"]) == 2
+    assert {h["action_type"] for h in result["investigation_history"]} == {
+        "fetch_additional_filing",
+        "broaden_news_search",
+    }
+    assert all(h["status"] == "no_new_evidence" for h in result["investigation_history"])
 
 
 def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
@@ -220,11 +232,19 @@ def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
 
     # Phase 6: the critic runs last and produces a structured assessment.
     assert result["critic_status"] == "completed"
-    assert result["status"] == "critic_completed"
     assessment = result["critic_assessment"]
     assert assessment["evidence_status"] == "needs_more_evidence"
     assert assessment["identity_consistency"] == "strong"
     assert assessment["model"] == "fake-model"
+    # Phase 7: identity is strong, financial evidence is available and the
+    # filing is recent, and news search already succeeded with a relevant
+    # article - no allowlisted action addresses the remaining gap, so the
+    # loop stops immediately rather than retrying pointlessly.
+    assert result["status"] == "investigation_stopped"
+    assert result["retry_status"] == "stopped"
+    assert result["retry_count"] == 0
+    assert result["investigation_complete"] is True
+    assert result["investigation_history"] == []
 
 
 def test_news_investigation_failure_is_reported_not_hidden():
@@ -245,7 +265,16 @@ def test_news_investigation_failure_is_reported_not_hidden():
     # The critic still runs (evidence is just incomplete, not absent) and
     # reports a normal completed assessment over what evidence does exist.
     assert result["critic_status"] == "completed"
-    assert result["status"] == "critic_completed"
+    # Phase 7: a genuinely failed news search (not merely empty) is retried
+    # once via search_recent_news; it fails again (same fake client), the
+    # loop also tries fetch_additional_filing (still no filings), and then
+    # hits the hard retry bound - the failure is reported, never hidden or
+    # silently swallowed into a fabricated success.
+    assert result["status"] == "investigation_max_retries_reached"
+    assert result["retry_count"] == result["max_retries"] == 2
+    history_by_action = {h["action_type"]: h for h in result["investigation_history"]}
+    assert history_by_action["search_recent_news"]["status"] == "failed"
+    assert history_by_action["fetch_additional_filing"]["status"] == "no_new_evidence"
 
 
 def test_full_pipeline_ambiguous_route_skips_filing_and_news():

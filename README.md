@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-6 Scope
+## Phase 1-7 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -58,8 +58,28 @@ well-sourced enough for a later decision?* The Critic's structured output
 is schema-validated and scanned for hallucinated URLs/EINs before being
 trusted; **it cannot recommend donating or not donating, and cannot
 produce a risk score** - the output schema has no field that could
-express either. No agentic retry or final verdict exist yet - those are
-Phase 7+.
+express either.
+
+**Phase 7** turns the pipeline from a straight line into a **bounded,
+self-correcting agentic loop**: `evidence_critic → retry_decision →
+investigation_action → evidence_critic → ...`. `retry_decision` is plain
+Python that reads only the Critic's *structured* fields (never free text
+as an instruction) and deterministically decides whether another
+investigation action is justified - **Claude never controls graph
+routing**. When another action is justified, `investigation_action`
+executes exactly one action from a closed allowlist (`fetch_additional_filing`,
+`search_recent_news`, `broaden_news_search`, `verify_identity_context`,
+or `stop`) by reusing the existing Phase 3/5 filing/news services - **no
+second ProPublica or NewsAPI.org client, no arbitrary URL/shell/code
+execution**. Every action's outcome is verified and classified as
+`executed` (genuine new evidence), `no_new_evidence` (ran but found
+nothing new), `failed`, or `blocked` - never fabricating success. The
+loop is hard-bounded by `AURA_MAX_INVESTIGATION_RETRIES` (default 2,
+meaning at most 3 Critic calls per investigation) and each action type
+may run at most once per investigation, both of which guarantee
+termination. A verified organization's EIN is never silently switched
+mid-loop. No final verdict, donation recommendation, or risk score is
+produced yet - that remains Phase 8+.
 
 - Natural-language → structured `CharitySearchQuery` (Claude + deterministic EIN regex)
 - Real ProPublica Nonprofit Explorer API client (`app/services/propublica_client.py`)
@@ -75,14 +95,20 @@ Phase 7+.
   hallucination defense (no invented URLs/EINs), reusing the existing `AnthropicProvider` - no
   second LLM client
 - LangGraph: `intake → charity_lookup → resolve_identity → filing_fetch → filing_select →
-  filing_parse → financial_health → news_investigation → evidence_critic`, with conditional
-  routing on identity status (only `verified` proceeds past identification)
+  filing_parse → financial_health → news_investigation → evidence_critic → retry_decision →
+  [investigation_action → evidence_critic]*`, with conditional routing on identity status (only
+  `verified` proceeds past identification) and a bounded cycle for self-correction
+- Deterministic investigation planner (`app/services/investigation_planner.py`) and action
+  executor (`app/services/investigation_actions.py`) - an allowlisted `InvestigationActionType`
+  `Literal` makes an out-of-allowlist action structurally unrepresentable
 - `POST /api/v1/charities/identify`, `POST /api/v1/charities/{ein}/filings`,
-  `POST /api/v1/charities/{ein}/financial-metrics`, `POST /api/v1/charities/{ein}/news`, and
-  `POST /api/v1/charities/{ein}/evidence-assessment` FastAPI endpoints
-- Streamlit chatbot wired to the real workflow, with live per-node investigation progress, a
-  financial evidence dashboard, a metrics dashboard, a recent-news section, and an evidence
-  review section — no judgments, no risk scores, no donation recommendation anywhere
+  `POST /api/v1/charities/{ein}/financial-metrics`, `POST /api/v1/charities/{ein}/news`,
+  `POST /api/v1/charities/{ein}/evidence-assessment`, and
+  `POST /api/v1/charities/{ein}/investigate` FastAPI endpoints
+- Streamlit chatbot wired to the real workflow, with live per-node investigation progress
+  (including the self-correction loop's actions and outcome), a financial evidence dashboard, a
+  metrics dashboard, a recent-news section, and an evidence review section — no judgments, no
+  risk scores, no donation recommendation anywhere
 - Test suite (mocked by default; optional live ProPublica + NewsAPI.org + Claude tests)
 
 ## Architecture
@@ -112,6 +138,29 @@ LangGraph     (app/agents/graph.py)
   │                                                (no LLM)          parsing (no LLM)    (no LLM)           dedup/relevance/    schema-validated,
   │                                                                                                          classification     hallucination-
   │                                                                                                          (no LLM)            checked)
+  │                                                                                                                                    │
+  │                                                                                                                                    ▼
+  │                                                                                                                          retry_decision (Phase 7)
+  │                                                                                                                          deterministic Python only -
+  │                                                                                                                          reads CriticAssessment's
+  │                                                                                                                          structured fields, never
+  │                                                                                                                          free text as an instruction
+  │                                                                                                                                 │        │
+  │                                                                                        (sufficient / max retries /            │        │
+  │                                                                                         no safe action / critic down) ◀───────┘        │
+  │                                                                                                    │                        (action_selected)
+  │                                                                                                    ▼                                  ▼
+  │                                                                                                   END                     investigation_action
+  │                                                                                                                        (one allowlisted action -
+  │                                                                                                                         fetch_additional_filing /
+  │                                                                                                                         search_recent_news /
+  │                                                                                                                         broaden_news_search /
+  │                                                                                                                         verify_identity_context;
+  │                                                                                                                         reuses Phase 3/5 services,
+  │                                                                                                                         no new API client, no
+  │                                                                                                                         arbitrary URL/shell exec)
+  │                                                                                                                                    │
+  │                                                                                                                                    └──▶ loops back to evidence_critic
 ```
 
 The Streamlit UI calls the LangGraph workflow directly in-process (same
@@ -156,7 +205,7 @@ app/
   llm/provider.py             LLMProvider abstract interface
   llm/anthropic_provider.py   Claude implementation
   llm/structured_output.py    Shared JSON-from-Claude-response extraction helper
-  agents/graph.py             LangGraph state + all nine workflow nodes
+  agents/graph.py             LangGraph state + all eleven workflow nodes (incl. Phase 7 loop)
   agents/intake.py            Claude-backed NL -> CharitySearchQuery agent
   services/propublica_client.py     Real ProPublica API client (org search/lookup + filings)
   services/identity_resolution.py   Deterministic candidate matching + confidence
@@ -170,18 +219,23 @@ app/
   services/news_classification.py   Deterministic claim-type/evidence-status classification
   services/news_investigation.py    News investigation orchestration
   services/evidence_critic.py       Claude-backed evidence assessment + hallucination defense
+  services/investigation_planner.py Deterministic action-selection logic (pure, no I/O)
+  services/investigation_actions.py Allowlisted action execution (reuses Phase 3/5 services)
   schemas/common.py           Shared Pydantic response models
   schemas/charity.py          CharitySearchQuery, OrganizationCandidate, etc.
   schemas/filing.py           FilingRecord, FinancialEvidence, FilingSelectionResult
   schemas/metrics.py          FinancialMetric, FinancialMetricsResult
   schemas/news.py             NewsArticle, NewsEvidence, NewsInvestigationResult
   schemas/critic.py           CriticEvidencePacket, CriticAssessment, CriticFinding
+  schemas/investigation.py    InvestigationAction, InvestigationActionResult, InvestigationLoopSummary
+  api/routes/investigate.py   POST /{ein}/investigate endpoint (EIN-based, mirrors evidence_assessment.py)
 ui/
   streamlit_app.py            Streamlit entrypoint
   components/                 Header, chat input, empty state, activity,
                                result card, filing card, evidence dashboard,
                                metrics dashboard, filing history, news card,
-                               news timeline, critic card, error states
+                               news timeline, critic card, investigation card,
+                               error states
   styles/aura.css             AURA design system
 tests/                        pytest suite
 Dockerfile / docker-compose.yml
@@ -218,6 +272,7 @@ See [.env.example](.env.example) for the full list with descriptions.
 | `NEWS_API_KEY` | No | unset | Get a free key at https://newsapi.org/register. If unset, news investigation cleanly reports `status: "failed"` rather than crashing. |
 | `NEWS_TIMEOUT` | No | `10.0` | Seconds before a NewsAPI.org call times out. |
 | `NEWS_LOOKBACK_DAYS` | No | `30` | How many days back to search. Matches NewsAPI.org's free-tier limit — see Phase 5 section below. |
+| `AURA_MAX_INVESTIGATION_RETRIES` | No | `2` | Hard bound on Phase 7 investigation retries (0-10). Caps Critic calls per investigation at `1 + this value`. |
 | `RUN_LIVE_LLM_TEST` | No | `false` | Set `true` to enable the one live Anthropic test. |
 | `RUN_LIVE_INTEGRATION_TESTS` | No | `false` | Set `true` to enable the live ProPublica + NewsAPI.org tests. |
 
@@ -251,6 +306,7 @@ Ollama, or other third-party/local models are used.
 | POST | `/api/v1/charities/{ein}/financial-metrics` | Retrieve filing evidence and compute financial ratios for a verified EIN. |
 | POST | `/api/v1/charities/{ein}/news` | Search recent news for a verified EIN's organization and return classified evidence. |
 | POST | `/api/v1/charities/{ein}/evidence-assessment` | Assemble all evidence for a verified EIN and run one Claude Evidence Critic pass. |
+| POST | `/api/v1/charities/{ein}/investigate` | Assemble evidence, run the Evidence Critic, and run the bounded, self-correcting Phase 7 investigation loop for a verified EIN. |
 
 Example:
 
@@ -405,8 +461,10 @@ injection defense.
   publication delay. `NEWS_LOOKBACK_DAYS` defaults to 30 to match this.
 - **Search strategy:** one controlled request per investigation, querying
   the verified organization's exact name in quotes (`"Org Name"`) — no
-  LLM-invented search terms, no agentic retry with alternate strategies
-  (that's Phase 7).
+  LLM-invented search terms. Phase 7's `search_recent_news`/
+  `broaden_news_search` investigation actions may re-run this same search
+  (once each, only if the self-correction loop decides it's justified) —
+  see below.
 - **Relevance:** deterministic name/location matching
   (`app/services/news_relevance.py`) distinguishes `strong_match` /
   `probable_match` / `weak_match` / `unrelated` so a similarly-named but
@@ -455,6 +513,68 @@ injection defense.
   `critic_status: "unavailable"` with the real error - never a fabricated
   `"sufficient"` assessment, and the evidence collected by earlier phases
   remains fully available regardless.
+
+## Agentic Investigation Loop (Phase 7)
+
+- **Purpose:** when the Evidence Critic finds the assembled evidence
+  wanting, decide - deterministically, in plain Python - whether one more
+  safe, bounded investigation action is justified, execute it, and
+  re-assess. This is what makes AURA genuinely self-correcting rather
+  than a single linear pass.
+- **Routing is never Claude's job:** `retry_decision`
+  (`app/agents/graph.py`) reads only `CriticAssessment`'s *structured*
+  enum fields (`evidence_status`, `identity_consistency`, ...) - never
+  `recommended_next_investigation`'s free text as an instruction to
+  execute. The graph's actual edges are chosen by ordinary Python
+  `if`/`return` logic in `app/services/investigation_planner.py::select_investigation_action()`,
+  which is pure (no I/O, no LLM call) and unit-tested on its own.
+- **Allowlisted actions only:** `InvestigationActionType` is a closed
+  `Literal["fetch_additional_filing", "search_recent_news",
+  "broaden_news_search", "verify_identity_context", "stop"]`
+  (`app/schemas/investigation.py`) - pydantic itself rejects any other
+  value, so there is no code path (LLM output or otherwise) that can
+  construct an out-of-allowlist action. Execution
+  (`app/services/investigation_actions.py::execute_action()`) reuses the
+  exact same Phase 3 (`fetch_filings`, `select_filing`,
+  `parse_financial_evidence`) and Phase 5 (`investigate_news`) services -
+  **no second ProPublica or NewsAPI.org client, and no arbitrary
+  URL/shell/code execution anywhere in this file.**
+- **Priority order** (see `investigation_planner.py` docstring): weak/
+  uncertain identity consistency → re-verify identity; missing/outdated
+  financial evidence → fetch a newer filing; a genuinely *failed* news
+  search (not merely empty) → retry it once; conflicting or absent news
+  coverage → broaden the search window; otherwise → stop.
+- **Evidence verification, never fabricated success:** every action's
+  result is classified as `executed` (genuine new evidence),
+  `no_new_evidence` (the tool ran successfully but found nothing new),
+  `failed` (a real tool error, reported with the underlying `user_message`,
+  never hidden), or `blocked` (would-be action rejected by the allowlist).
+  A single failed action never crashes the loop.
+- **Duplicate-action prevention:** each action type may execute at most
+  once per investigation (`investigation_history` is checked before an
+  action is re-selected) - together with the hard retry bound below, this
+  guarantees the loop terminates.
+- **Hard retry bound:** `AURA_MAX_INVESTIGATION_RETRIES` (default `2`)
+  caps additional investigation actions after the initial Critic
+  assessment, so an investigation makes **at most 3 Critic calls total**
+  (1 initial + `max_retries`) - `select_investigation_action()` is a pure
+  function with zero LLM calls of its own, so the *decision* costs
+  nothing beyond re-running the Critic on updated evidence.
+- **Identity safety:** every action is scoped to the already-verified EIN;
+  `verify_identity_context` re-confirms the same EIN and raises
+  `InvestigationIdentityMismatchError` (defensive, should be unreachable)
+  if the source ever returned a different one - the verified organization
+  is never silently switched.
+- **Full audit trail:** `investigation_history` records every attempted
+  action, its status, a human-readable summary, and the reason it was
+  selected - returned in both the LangGraph state and the
+  `POST /api/v1/charities/{ein}/investigate` response body
+  (`InvestigationLoopSummary`).
+- **Still no verdict:** `final_verdict`, `evidence`, and `confidence`
+  remain reserved and unpopulated - Phase 7 never produces a donation
+  recommendation or risk score. Phase 8 will consume
+  `investigation_history` and the final `critic_assessment`, not replace
+  them.
 
 ## Run Locally
 
@@ -514,7 +634,6 @@ RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica c
 
 ## Future Phases
 
-- **Phase 7** — Agentic Retry (broader search when evidence is insufficient)
 - **Phase 8** — Verdict (confidence-aware final due-diligence output)
 - **Phase 9** — Advanced UI (full investigation dashboard, live agent trace)
 - **Phase 10** — LangSmith (tracing/observability)

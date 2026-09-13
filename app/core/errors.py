@@ -290,6 +290,40 @@ class CriticValidationError(CriticError):
     error_code = "CRITIC_VALIDATION_ERROR"
 
 
+class InvestigationError(AuraError):
+    """Base class for errors in the Phase 7 agentic investigation loop."""
+
+    status_code = 502
+    user_message = "AURA could not complete the investigation action."
+    error_code = "INVESTIGATION_ERROR"
+
+
+class InvalidInvestigationActionError(InvestigationError):
+    """Raised when a proposed investigation action isn't on the allowlist.
+
+    This is the safety backstop for section 10/25's "blocked" requirement:
+    an action type, target, or parameter that doesn't match a known-safe
+    pattern is never executed - it is rejected outright.
+    """
+
+    status_code = 400
+    user_message = "The proposed investigation action was not recognized and was blocked."
+    error_code = "INVESTIGATION_ACTION_BLOCKED"
+
+
+class InvestigationIdentityMismatchError(InvestigationError):
+    """Raised if a retry action's result would attach evidence to a
+    different organization than the one Phase 2 verified.
+
+    This must never happen in normal operation (every action is scoped to
+    the verified EIN), but is checked explicitly and defensively.
+    """
+
+    status_code = 502
+    user_message = "Investigation results did not match the verified organization and were discarded."
+    error_code = "INVESTIGATION_IDENTITY_MISMATCH"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 
