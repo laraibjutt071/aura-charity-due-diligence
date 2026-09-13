@@ -103,6 +103,7 @@ from app.core.errors import AuraError, ConfigurationError, CriticError, FilingNo
 from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.provider import LLMProvider
+from app.observability import traceable_node
 from app.schemas.charity import CharitySearchQuery, OrganizationCandidate
 from app.schemas.critic import CriticAssessment
 from app.schemas.filing import FilingRecord, FinancialEvidence
@@ -814,21 +815,39 @@ def build_graph(
     retries, no safe action, or critic unavailable) - never inside the
     loop itself.
     """
+    # Phase 10: every node is wrapped with `traceable_node(name)`, which is
+    # a transparent passthrough decorator - it calls the exact same
+    # function, with the exact same argument, exactly once, and returns
+    # its exact return value. When LangSmith tracing is disabled (the
+    # default) or unavailable, this line has zero effect on behavior; see
+    # app/observability/tracing.py and PHASE_10_REPORT.md.
     graph = StateGraph(AuraState)
-    graph.add_node("intake", _make_intake_node(llm_provider))
-    graph.add_node("charity_lookup", _make_lookup_node(propublica_client))
-    graph.add_node("resolve_identity", _resolve_node)
-    graph.add_node("filing_fetch", _make_filing_fetch_node(propublica_client))
-    graph.add_node("filing_select", _filing_select_node)
-    graph.add_node("filing_parse", _filing_parse_node)
-    graph.add_node("financial_health", _financial_health_node)
-    graph.add_node("news_investigation", _make_news_node(news_client))
-    graph.add_node("evidence_critic", _make_critic_node(llm_provider))
-    graph.add_node("retry_decision", _make_retry_decision_node(max_investigation_retries))
+    graph.add_node("intake", traceable_node("intake")(_make_intake_node(llm_provider)))
+    graph.add_node("charity_lookup", traceable_node("charity_lookup")(_make_lookup_node(propublica_client)))
+    graph.add_node("resolve_identity", traceable_node("resolve_identity")(_resolve_node))
     graph.add_node(
-        "investigation_action", _make_investigation_action_node(propublica_client, news_client)
+        "filing_fetch", traceable_node("filing_fetch")(_make_filing_fetch_node(propublica_client))
     )
-    graph.add_node("final_assessment", _make_final_assessment_node(llm_provider))
+    graph.add_node("filing_select", traceable_node("filing_select")(_filing_select_node))
+    graph.add_node("filing_parse", traceable_node("filing_parse")(_filing_parse_node))
+    graph.add_node("financial_health", traceable_node("financial_health")(_financial_health_node))
+    graph.add_node(
+        "news_investigation", traceable_node("news_investigation")(_make_news_node(news_client))
+    )
+    graph.add_node("evidence_critic", traceable_node("evidence_critic")(_make_critic_node(llm_provider)))
+    graph.add_node(
+        "retry_decision",
+        traceable_node("retry_decision")(_make_retry_decision_node(max_investigation_retries)),
+    )
+    graph.add_node(
+        "investigation_action",
+        traceable_node("investigation_action")(
+            _make_investigation_action_node(propublica_client, news_client)
+        ),
+    )
+    graph.add_node(
+        "final_assessment", traceable_node("final_assessment")(_make_final_assessment_node(llm_provider))
+    )
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(

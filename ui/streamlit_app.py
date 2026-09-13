@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.agents.graph import get_graph  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
+from app.observability import get_observability_status, traced_investigation  # noqa: E402
 from ui.components.critic_card import (  # noqa: E402
     render_conflicting_evidence,
     render_critic_card,
@@ -124,7 +125,14 @@ def run_investigation(query: str) -> dict:
     state: dict = {"user_query": query}
     graph = get_graph()
 
-    with st.status("Investigating charity...", expanded=True) as status:
+    # Phase 10: one LangSmith trace per investigation (a no-op when
+    # tracing is disabled/unconfigured - see app/observability/tracing.py).
+    # Every node the graph actually runs nests under this span
+    # automatically; this context manager never invokes the graph itself
+    # and never runs when `run_investigation` isn't called, so it cannot
+    # affect Phase 9's refresh-safety guarantee.
+    with traced_investigation("AURA Investigation") as investigation_trace, \
+         st.status("Investigating charity...", expanded=True) as status:
         st.write("🔍 Understanding request...")
         try:
             for update in graph.stream({"user_query": query}, stream_mode="updates"):
@@ -261,6 +269,7 @@ def run_investigation(query: str) -> dict:
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
+            investigation_trace.set_outcome(status="graph_error")
             return state
 
         final_identity = state.get("identity_status")
@@ -299,6 +308,16 @@ def run_investigation(query: str) -> dict:
             status.update(label="No match found", state="complete")
         else:
             status.update(label="Investigation stopped", state="error")
+
+        investigation_trace.set_outcome(
+            identity_status=final_identity,
+            organization_ein=(state.get("selected_organization") or {}).get("ein"),
+            critic_status=critic_status,
+            retry_status=retry_status,
+            retry_count=state.get("retry_count"),
+            final_assessment_status=final_assessment_status,
+            final_verdict=(state.get("final_verdict") or {}).get("verdict"),
+        )
 
     return state
 
@@ -469,6 +488,20 @@ def render_dashboard(state: dict) -> None:
         render_error_state(message)
 
 
+def _render_observability_indicator() -> None:
+    """Purely informational - never gates any feature on LangSmith being
+    available, and never exposes the API key or endpoint."""
+    try:
+        status = get_observability_status()
+    except RuntimeError:
+        return
+
+    if status.enabled:
+        st.caption(f"🟢 Observability: LangSmith tracing enabled (project: {status.project})")
+    else:
+        st.caption("⚪ Observability: local tracing only (LangSmith not configured)")
+
+
 def main() -> None:
     load_css()
 
@@ -479,6 +512,7 @@ def main() -> None:
         env = "development"
 
     render_header(env=env)
+    _render_observability_indicator()
 
     if "investigation_result" not in st.session_state:
         st.session_state.investigation_result = None

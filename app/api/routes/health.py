@@ -1,15 +1,18 @@
 """Health check routes.
 
-GET /health       - basic liveness check, no external calls.
-GET /health/llm    - Claude configuration check by default; pass
-                     ?live=true to perform a real (token-consuming) API
-                     call that verifies actual connectivity.
+GET /health                - basic liveness check, no external calls.
+GET /health/llm            - Claude configuration check by default; pass
+                              ?live=true to perform a real (token-consuming)
+                              API call that verifies actual connectivity.
+GET /health/observability  - whether LangSmith tracing is configured
+                              (Phase 10) - never exposes the API key.
 """
 from fastapi import APIRouter, Query
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
+from app.observability import ObservabilityStatus, get_observability_status
 from app.schemas.common import HealthResponse, LLMHealthResponse
 
 router = APIRouter(tags=["health"])
@@ -19,6 +22,19 @@ logger = get_logger("api.health")
 @router.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     return HealthResponse(status="ok", service="aura-api")
+
+
+@router.get("/health/observability", response_model=ObservabilityStatus)
+async def health_observability() -> ObservabilityStatus:
+    """Report whether LangSmith tracing is enabled - never the key itself.
+
+    Never raises even if core configuration (ANTHROPIC_API_KEY) is
+    missing - observability status is independent of that.
+    """
+    try:
+        return get_observability_status()
+    except RuntimeError:
+        return ObservabilityStatus(enabled=False, project="aura", reason="configuration_unavailable")
 
 
 @router.get("/health/llm", response_model=LLMHealthResponse)

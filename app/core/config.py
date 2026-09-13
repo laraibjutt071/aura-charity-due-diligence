@@ -66,6 +66,19 @@ class Settings(BaseSettings):
         default=2, alias="AURA_MAX_INVESTIGATION_RETRIES", ge=0, le=10
     )
 
+    # --- Observability / LangSmith tracing (Phase 10) ---
+    # Entirely optional: AURA must function identically whether or not
+    # these are set - see app/observability/ and PHASE_10_REPORT.md.
+    # Standard LangChain/LangSmith environment variable names are reused
+    # verbatim so this integrates the same way any LangChain/LangGraph
+    # project's tracing does, rather than inventing new names.
+    langchain_tracing_v2: bool = Field(default=False, alias="LANGCHAIN_TRACING_V2")
+    langchain_api_key: Optional[SecretStr] = Field(default=None, alias="LANGCHAIN_API_KEY")
+    langchain_project: str = Field(default="aura", alias="LANGCHAIN_PROJECT")
+    # Only needed for a self-hosted/dedicated LangSmith deployment; the
+    # public LangSmith API is used when unset.
+    langchain_endpoint: Optional[str] = Field(default=None, alias="LANGCHAIN_ENDPOINT")
+
     @field_validator("anthropic_api_key")
     @classmethod
     def validate_api_key_not_empty(cls, value: SecretStr) -> SecretStr:

@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-9 Scope
+## Phase 1-10 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -150,6 +150,11 @@ driving the real dashboard script against a call-counting fake graph.
   Verdict) — no judgments beyond the documented verdict categories, no numeric risk scores, no
   donation recommendation anywhere, and a Streamlit rerun (tab switch, expander toggle) never
   re-invokes the graph or re-runs the Phase 8 final assessment
+- Optional **LangSmith observability** (Phase 10): every LangGraph node is wrapped with a
+  transparent tracing decorator (`app/observability/tracing.py`) that sends only small, sanitized,
+  curated metadata — never raw state, never a prompt, never a secret — and degrades to fully
+  untraced execution the instant LangSmith is unconfigured, unreachable, or itself fails; AURA's
+  behavior and Phase 9's refresh-safety guarantee are provably unaffected either way
 - Test suite (mocked by default; optional live ProPublica + NewsAPI.org + Claude tests)
 
 ## Architecture
@@ -237,7 +242,7 @@ evidence, and in no phase does Claude decide the graph's own routing.
 ```
 app/
   main.py                     FastAPI entrypoint
-  api/routes/health.py        GET /health, GET /health/llm
+  api/routes/health.py        GET /health, GET /health/llm, GET /health/observability
   api/routes/charities.py     POST /api/v1/charities/identify
   api/routes/filings.py       POST /api/v1/charities/{ein}/filings
   api/routes/metrics.py       POST /api/v1/charities/{ein}/financial-metrics
@@ -278,6 +283,9 @@ app/
   schemas/verdict.py          FinalVerdict, EvidenceReference, FinalEvidencePacket
   api/routes/investigate.py   POST /{ein}/investigate endpoint (EIN-based, mirrors evidence_assessment.py)
   api/routes/final_assessment.py  POST /{ein}/final-assessment endpoint
+  observability/config.py     Optional LangSmith config + safe status (Phase 10)
+  observability/tracing.py    Node/investigation tracing decorators (Phase 10)
+  observability/sanitization.py  Deterministic secret redaction (Phase 10)
 ui/
   streamlit_app.py            Streamlit dashboard entrypoint (Phase 9)
   components/                 Header, investigation form, empty state,
@@ -323,6 +331,10 @@ See [.env.example](.env.example) for the full list with descriptions.
 | `NEWS_TIMEOUT` | No | `10.0` | Seconds before a NewsAPI.org call times out. |
 | `NEWS_LOOKBACK_DAYS` | No | `30` | How many days back to search. Matches NewsAPI.org's free-tier limit — see Phase 5 section below. |
 | `AURA_MAX_INVESTIGATION_RETRIES` | No | `2` | Hard bound on Phase 7 investigation retries (0-10). Caps Critic calls per investigation at `1 + this value`. |
+| `LANGCHAIN_TRACING_V2` | No | `false` | Set `true` (with `LANGCHAIN_API_KEY`) to enable optional LangSmith tracing — see "LangSmith Observability" below. |
+| `LANGCHAIN_API_KEY` | No | unset | Get a key at https://smith.langchain.com/. Never commit a real key. Tracing stays off without it even if the flag above is `true`. |
+| `LANGCHAIN_PROJECT` | No | `aura` | LangSmith project name traces are grouped under. |
+| `LANGCHAIN_ENDPOINT` | No | unset | Only for a self-hosted/dedicated LangSmith deployment; the public API is used otherwise. |
 | `RUN_LIVE_LLM_TEST` | No | `false` | Set `true` to enable the one live Anthropic test. |
 | `RUN_LIVE_INTEGRATION_TESTS` | No | `false` | Set `true` to enable the live ProPublica + NewsAPI.org tests. |
 
@@ -351,6 +363,7 @@ Ollama, or other third-party/local models are used.
 |---|---|---|
 | GET | `/health` | Basic liveness check. |
 | GET | `/health/llm` | Claude configuration check (`?live=true` for a real, minimal-cost connectivity check). |
+| GET | `/health/observability` | Whether LangSmith tracing is enabled (Phase 10) — never exposes the API key. |
 | POST | `/api/v1/charities/identify` | Run the identification workflow on a natural-language query. |
 | POST | `/api/v1/charities/{ein}/filings` | Retrieve and parse Form 990 filing evidence for a verified EIN. |
 | POST | `/api/v1/charities/{ein}/financial-metrics` | Retrieve filing evidence and compute financial ratios for a verified EIN. |
@@ -804,6 +817,105 @@ Explainable Verdict  ──▶  st.session_state["investigation_result"]
   `time.sleep()` and fabricated percentages appear nowhere in this
   project.
 
+## LangSmith Observability (Phase 10)
+
+Optional, additive tracing for AURA's LangGraph pipeline - answers "what
+actually happened during this investigation" (which nodes ran, in what
+order, how long each took, how many retries occurred, why the loop
+stopped, whether the final assessment ran or was safely skipped) without
+changing any application behavior, ever.
+
+```
+AURA Investigation
+   |
+   +-- intake
+   +-- charity_lookup
+   +-- resolve_identity
+   +-- filing_fetch
+   +-- filing_select
+   +-- filing_parse
+   +-- financial_health
+   +-- news_investigation
+   +-- evidence_critic
+   +-- retry_decision
+   |     +-- investigation_action
+   |     +-- evidence_critic
+   |     +-- retry_decision
+   |     +-- ... (bounded by AURA_MAX_INVESTIGATION_RETRIES)
+   |
+   +-- final_assessment
+```
+
+Every node name above is the exact, real LangGraph node name from
+`app/agents/graph.py` - nothing here is invented.
+
+**Enabling it:** set `LANGCHAIN_TRACING_V2=true` and `LANGCHAIN_API_KEY=...`
+(get a key at https://smith.langchain.com/) in `.env`, same as every
+other credential in this project. Leave them unset (the default) and
+AURA behaves identically, with zero LangSmith network activity - see
+`app/observability/config.py::is_tracing_enabled()`, which requires
+*both* the flag and a non-empty key before attempting anything.
+
+**What AURA traces:** for each node, a small, curated set of fields
+already produced by the application - a status enum, a count (e.g.
+`filing_count`, `calculable_metrics`), an evidence status, a retry
+number, a selected action type, the final verdict category and
+confidence. The top-level "AURA Investigation" span also carries the
+verified organization's EIN/name (public ProPublica registry data) and
+the final outcome. See `app/observability/tracing.py`'s per-node
+metadata extraction for the exact field list per node.
+
+**What AURA intentionally never traces:**
+
+- **Secrets.** `ANTHROPIC_API_KEY`, `LANGCHAIN_API_KEY`, authorization
+  headers, bearer tokens, and password/private-key-shaped strings are
+  pattern-redacted by `app/observability/sanitization.py` as a last line
+  of defense, on top of never being included in curated metadata to
+  begin with.
+- **Raw LangGraph state.** No node's full input/output dict (which can
+  contain entire filings, news articles, and Claude's raw JSON output)
+  is ever attached to a trace - only the curated summary above.
+- **Private chain-of-thought.** Claude's `reasoning_summary` and similar
+  free-text fields are never sent; only structured, already-validated
+  outputs (an enum, a count, a verdict category) are.
+- **PII beyond what's already public.** No email addresses, phone
+  numbers, or personal data are traced - AURA doesn't collect them.
+- **LangChain/LangGraph's own ambient auto-instrumentation.** LangGraph's
+  compiled graphs are themselves LangChain Runnables, so simply having
+  `LANGCHAIN_TRACING_V2`/`LANGCHAIN_API_KEY` present as real environment
+  variables makes LangChain automatically trace every node's *raw, full*
+  state - a completely separate mechanism from AURA's own tracing code,
+  and one that would violate the "no raw state" rule above. AURA
+  actively suppresses this ambient behavior for the duration of every
+  real graph invocation (`app/observability/tracing.py::traced_investigation()`,
+  using `langsmith.run_helpers.tracing_context(enabled=False)`) and uses
+  only its own explicit, curated, `enabled=True` traces instead - this
+  was discovered and verified empirically during this phase's
+  implementation (see `PHASE_10_REPORT.md`), not assumed from documentation.
+
+**Cost and correctness guarantees:** tracing never adds an LLM call, a
+ProPublica/NewsAPI.org call, or a duplicate graph execution - it wraps
+existing calls, it never makes new ones (verified directly by
+`test_no_duplicate_claude_calls_with_tracing_enabled`). `retry_decision`
+remains exactly the deterministic Python it was in Phase 7; tracing only
+*observes* its decision, never makes it.
+
+**Local testing without a real LangSmith account:**
+`tests/test_observability_tracing.py` uses a local, deterministic fake
+that faithfully reproduces the real `langsmith` library's verified call
+shape (confirmed against the actual installed package before writing
+it) - proving AURA's own metadata curation, sanitization, and graceful
+degradation are correct without needing real credentials.
+
+**When LangSmith is unavailable, unreachable, or misconfigured:** every
+function in `app/observability/tracing.py` degrades to a plain, untraced
+call. This is not just AURA's own defensive coding - the underlying
+`langsmith.run_helpers.traceable` decorator itself already guarantees
+the wrapped function is called exactly once and its real exceptions
+propagate normally, even when the LangSmith backend is completely
+unreachable (verified empirically with an invalid key and an
+unreachable endpoint during this phase's implementation).
+
 ## Run Locally
 
 ```bash
@@ -849,8 +961,10 @@ identity resolution, the intake agent, filing selection, Form 990
 parsing, the financial ratio calculator, news search/dedup/relevance/
 classification, the evidence critic (schema validation + hallucination
 defense), the Phase 7 investigation loop, the Phase 8 final assessment
-(schema + evidence-reference validation), and the full twelve-node
-LangGraph workflow.
+(schema + evidence-reference validation), the full twelve-node LangGraph
+workflow, and the Phase 10 observability layer (configuration,
+sanitization, per-node/retry-loop/final-assessment trace metadata, and
+graceful degradation) via a local fake standing in for LangSmith.
 
 Phase 9's dashboard tests use `streamlit.testing.v1.AppTest` to drive the
 **real** `ui/streamlit_app.py` script end-to-end (real widget
@@ -872,6 +986,5 @@ RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica c
 ```
 
 ## Future Phases
-- **Phase 10** — LangSmith (tracing/observability)
 - **Phase 11** — MCP (Model Context Protocol tool integrations)
 - **Phase 12** — Production hardening (rate limiting, auth, deployment)
