@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.api.routes.investigate as route_module
+import app.services.investigation_orchestrator as orchestrator_module
 from app.core.config import get_settings
 from app.core.errors import LLMAuthenticationError
 from app.main import app
@@ -51,9 +52,9 @@ def client(monkeypatch):
 
 def _patch_common(monkeypatch, assessments=None, assessment_error=None):
     monkeypatch.setattr(route_module.ProPublicaClient, "get_organization", lambda self, ein: RED_CROSS)
-    monkeypatch.setattr(route_module, "fetch_filings", lambda ein, c: (RED_CROSS, []))
-    monkeypatch.setattr(route_module, "select_filing", lambda filings: NO_FILING_SELECTION)
-    monkeypatch.setattr(route_module, "investigate_news", lambda name, **kw: (NO_NEWS_RESULT, [], []))
+    monkeypatch.setattr(orchestrator_module, "fetch_filings", lambda ein, c: (RED_CROSS, []))
+    monkeypatch.setattr(orchestrator_module, "select_filing", lambda filings: NO_FILING_SELECTION)
+    monkeypatch.setattr(orchestrator_module, "investigate_news", lambda name, **kw: (NO_NEWS_RESULT, [], []))
 
     calls = {"n": 0}
     assessments = assessments if assessments is not None else [NEEDS_MORE_EVIDENCE]
@@ -65,7 +66,7 @@ def _patch_common(monkeypatch, assessments=None, assessment_error=None):
         calls["n"] += 1
         return assessments[index]
 
-    monkeypatch.setattr(route_module, "assess_evidence", fake_assess)
+    monkeypatch.setattr(orchestrator_module, "assess_evidence", fake_assess)
 
     def fake_execute_action(action, state, attempt, pp_client, news_client):
         result = InvestigationActionResult(
@@ -74,7 +75,7 @@ def _patch_common(monkeypatch, assessments=None, assessment_error=None):
         )
         return result, {}
 
-    monkeypatch.setattr(route_module, "execute_action", fake_execute_action)
+    monkeypatch.setattr(orchestrator_module, "execute_action", fake_execute_action)
     return calls
 
 

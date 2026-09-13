@@ -70,10 +70,27 @@ command execution. Every action's result is verified (new evidence found
 vs. `no_new_evidence` vs. `failed`) before the loop continues, the retry
 count is hard-bounded by `AURA_MAX_INVESTIGATION_RETRIES`, and each action
 type may run at most once per investigation - both guarantee the loop
-terminates. `final_verdict` remains reserved and unpopulated; Phase 7
-never produces a donation recommendation or risk score.
+terminates.
 
-Phase 8+ (final verdict) is NOT implemented here.
+Phase 8 adds exactly one more node, run exactly once, only after the
+Phase 7 loop terminates (never inside it):
+
+    retry_decision --(sufficient / max retries / no safe action / critic unavailable)--> final_assessment --> END
+    retry_decision --(action_selected)--> investigation_action --> evidence_critic (loop, unchanged)
+
+`final_assessment` (see app/services/final_assessment.py) synthesizes the
+*final* evidence state - including the Phase 7 investigation history and
+retry outcome - into a `FinalVerdict`: one of `favorable` / `caution` /
+`significant_concerns` / `insufficient_evidence`, plus a `confidence`
+(in the assessment itself, never in the organization), source-linked
+reasons/concerns/positive-indicators, limitations, and unresolved
+questions. Every citation must reference an `evidence_id` from a
+deterministic, Python-built catalog (app/services/evidence_catalog.py) -
+Claude cannot invent a source, URL, EIN, or fact. If the Evidence Critic
+never completed, Claude is never asked for a final assessment at all - a
+safe `insufficient_evidence` verdict is produced in pure Python instead.
+There is no field anywhere in this schema for a donation recommendation
+or a numeric risk/trust/safety score - this remains true through Phase 8.
 """
 from functools import lru_cache
 from typing import Any, Callable, Optional, TypedDict
@@ -82,7 +99,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.intake import parse_charity_query
 from app.core.config import get_settings
-from app.core.errors import AuraError, ConfigurationError, CriticError, FilingNotFoundError
+from app.core.errors import AuraError, ConfigurationError, CriticError, FilingNotFoundError, FinalAssessmentError
 from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.provider import LLMProvider
@@ -93,6 +110,7 @@ from app.schemas.investigation import InvestigationAction
 from app.services.evidence_critic import assess_evidence, build_evidence_packet
 from app.services.filing_selection import select_filing
 from app.services.filing_service import fetch_filings
+from app.services.final_assessment import build_final_evidence_packet, generate_final_assessment
 from app.services.financial_metrics import compute_financial_metrics
 from app.services.form990_parser import parse_financial_evidence
 from app.services.identity_resolution import resolve_identity
@@ -132,7 +150,11 @@ class AuraState(TypedDict, total=False):
     Phase 7 genuinely populates the previously reserved `retry_count`
     field and adds `max_retries`, `retry_status`, `retry_reason`,
     `selected_action`, `investigation_history`, `last_action_result`,
-    `retry_errors`, and `investigation_complete`.
+    `retry_errors`, and `investigation_complete`. Phase 8 genuinely
+    populates the previously reserved `final_verdict` field (now a dict
+    matching `FinalVerdict`, not the original placeholder's `str`) and
+    adds `final_assessment_status`, `final_assessment_errors`, and
+    `evidence_catalog`.
     """
 
     user_query: str
@@ -145,7 +167,6 @@ class AuraState(TypedDict, total=False):
     organization: Optional[dict[str, Any]]
     evidence: Optional[dict[str, Any]]
     confidence: Optional[float]
-    final_verdict: Optional[str]
 
     # Phase 2 - charity identification.
     charity_query: Optional[dict[str, Any]]
@@ -192,6 +213,12 @@ class AuraState(TypedDict, total=False):
     last_action_result: Optional[dict[str, Any]]
     retry_errors: list[str]
     investigation_complete: bool
+
+    # Phase 8 - final verdict & explainability.
+    final_verdict: Optional[dict[str, Any]]
+    final_assessment_status: Optional[str]
+    final_assessment_errors: list[str]
+    evidence_catalog: list[dict[str, Any]]
 
 
 def _default_provider() -> LLMProvider:
@@ -662,6 +689,57 @@ def _make_investigation_action_node(
     return investigation_action_node
 
 
+def _make_final_assessment_node(llm_provider: Optional[LLMProvider]) -> Callable[[AuraState], AuraState]:
+    def final_assessment_node(state: AuraState) -> AuraState:
+        packet = build_final_evidence_packet(dict(state))
+
+        try:
+            provider = llm_provider or _default_provider()
+            verdict = generate_final_assessment(packet, provider)
+        except RuntimeError:
+            logger.error("Final assessment failed: AURA is not configured")
+            return {
+                **state,
+                "status": "final_assessment_unavailable",
+                "final_assessment_status": "unavailable",
+                "final_verdict": None,
+                "evidence_catalog": [e.model_dump() for e in packet.evidence_catalog],
+                "final_assessment_errors": [*state.get("final_assessment_errors", []), ConfigurationError().user_message],
+            }
+        except FinalAssessmentError as exc:
+            logger.error("Final assessment failed: %s", type(exc).__name__)
+            return {
+                **state,
+                "status": "final_assessment_unavailable",
+                "final_assessment_status": "unavailable",
+                "final_verdict": None,
+                "evidence_catalog": [e.model_dump() for e in packet.evidence_catalog],
+                "final_assessment_errors": [*state.get("final_assessment_errors", []), exc.user_message],
+            }
+        except AuraError as exc:
+            # Covers the reused LLM* errors (auth/timeout/rate limit/connection).
+            logger.error("Final assessment failed: %s", type(exc).__name__)
+            return {
+                **state,
+                "status": "final_assessment_unavailable",
+                "final_assessment_status": "unavailable",
+                "final_verdict": None,
+                "evidence_catalog": [e.model_dump() for e in packet.evidence_catalog],
+                "final_assessment_errors": [*state.get("final_assessment_errors", []), exc.user_message],
+            }
+
+        logger.info("Final assessment: completed, verdict=%s", verdict.verdict)
+        return {
+            **state,
+            "final_verdict": verdict.model_dump(),
+            "final_assessment_status": "completed",
+            "evidence_catalog": [e.model_dump() for e in packet.evidence_catalog],
+            "status": "final_assessment_completed",
+        }
+
+    return final_assessment_node
+
+
 def _route_after_intake(state: AuraState) -> str:
     return "lookup" if state.get("status") == "intake_complete" else "end"
 
@@ -689,7 +767,7 @@ def build_graph(
     news_client: Optional[NewsSearchClient] = None,
     max_investigation_retries: Optional[int] = None,
 ):
-    """Construct and compile the Phase 7 LangGraph.
+    """Construct and compile the Phase 8 LangGraph.
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -707,9 +785,10 @@ def build_graph(
                                                               /          \
                                                     (action_selected)   (else)
                                                             |              \
-                                                  investigation_action     END
-                                                            |
-                                                     evidence_critic (loop)
+                                                  investigation_action  final_assessment
+                                                            |              |
+                                                     evidence_critic      END
+                                                        (loop)
 
     `llm_provider` / `propublica_client` / `news_client` can be injected
     (e.g. in tests) to avoid depending on real credentials or the network;
@@ -720,7 +799,8 @@ def build_graph(
     `propublica_client`/`news_client`, since they ultimately call the same
     ProPublica/NewsAPI.org clients. `financial_health` (Phase 4) needs
     neither - it is pure arithmetic over already-fetched state.
-    `evidence_critic` (Phase 6) reuses `llm_provider`.
+    `evidence_critic` (Phase 6) and `final_assessment` (Phase 8) both
+    reuse `llm_provider`.
 
     `retry_decision` (Phase 7) makes a purely deterministic Python
     decision from `critic_assessment`'s structured fields - Claude never
@@ -729,6 +809,10 @@ def build_graph(
     is bounded by `max_investigation_retries` (defaults to
     `AURA_MAX_INVESTIGATION_RETRIES`) and by each action type being
     attempted at most once, both of which guarantee termination.
+    `final_assessment` (Phase 8) runs exactly once, only after
+    `retry_decision` decides the loop is over (sufficient evidence, max
+    retries, no safe action, or critic unavailable) - never inside the
+    loop itself.
     """
     graph = StateGraph(AuraState)
     graph.add_node("intake", _make_intake_node(llm_provider))
@@ -744,6 +828,7 @@ def build_graph(
     graph.add_node(
         "investigation_action", _make_investigation_action_node(propublica_client, news_client)
     )
+    graph.add_node("final_assessment", _make_final_assessment_node(llm_provider))
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(
@@ -768,9 +853,10 @@ def build_graph(
     graph.add_conditional_edges(
         "retry_decision",
         _route_after_retry_decision,
-        {"execute": "investigation_action", "end": END},
+        {"execute": "investigation_action", "end": "final_assessment"},
     )
     graph.add_edge("investigation_action", "evidence_critic")
+    graph.add_edge("final_assessment", END)
     return graph.compile()
 
 
@@ -778,7 +864,7 @@ def build_graph(
 def get_graph():
     """Return a cached, compiled instance of the production graph.
 
-    Uses real Anthropic Claude and ProPublica clients (lazily constructed
-    from settings on first node execution).
+    Uses real Anthropic Claude, ProPublica, and NewsAPI.org clients
+    (lazily constructed from settings on first node execution).
     """
     return build_graph()

@@ -27,19 +27,46 @@ DEFAULT_CRITIC_PAYLOAD = {
     "recommended_next_investigation": [],
 }
 
+# Deliberately cites no evidence_refs so this fixture is valid regardless
+# of which evidence catalog a given test's state actually produces.
+DEFAULT_FINAL_VERDICT_PAYLOAD = {
+    "verdict": "caution",
+    "confidence": "medium",
+    "summary": "Evidence collected is incomplete; a stronger conclusion is not yet warranted.",
+    "key_reasons": [],
+    "positive_indicators": [],
+    "concerns": [],
+    "limitations": ["Some evidence could not be collected or calculated."],
+    "unresolved_questions": [],
+    "evidence_coverage": "partial",
+    "investigated_sources": [],
+    "investigation_attempts": 0,
+}
+
 
 class FakeProvider(LLMProvider):
-    """Dispatches on the system prompt: the intake agent and the evidence
-    critic share one `llm_provider` slot (as a real AnthropicProvider
-    would), so a fake standing in for both must respond appropriately to
-    each - exactly mirroring how one real Claude client serves both.
+    """Dispatches on the system prompt: the intake agent, the evidence
+    critic, and the Phase 8 final assessment agent all share one
+    `llm_provider` slot (as a real AnthropicProvider would), so a fake
+    standing in for all three must respond appropriately to each - exactly
+    mirroring how one real Claude client legitimately serves all three.
     """
 
-    def __init__(self, payload: dict, critic_payload: dict | None = None):
+    def __init__(
+        self,
+        payload: dict,
+        critic_payload: dict | None = None,
+        final_verdict_payload: dict | None = None,
+    ):
         self._payload = payload
         self._critic_payload = critic_payload if critic_payload is not None else DEFAULT_CRITIC_PAYLOAD
+        self._final_verdict_payload = (
+            final_verdict_payload if final_verdict_payload is not None else DEFAULT_FINAL_VERDICT_PAYLOAD
+        )
 
     def invoke(self, prompt, *, system=None):
+        if system and "Final Assessment agent" in system:
+            return LLMResponse(text=json.dumps(self._final_verdict_payload), model="fake-model")
         if system and "Evidence Critic" in system:
             return LLMResponse(text=json.dumps(self._critic_payload), model="fake-model")
         return LLMResponse(text=json.dumps(self._payload), model="fake-model")
@@ -175,7 +202,6 @@ def test_full_pipeline_verified_route_with_no_filings_and_no_news():
     # Phase 7: sparse evidence with no genuinely new evidence available
     # (no filings ever appear, no news ever appears) drives the loop to its
     # hard retry bound rather than looping forever or fabricating evidence.
-    assert result["status"] == "investigation_max_retries_reached"
     assert result["retry_status"] == "max_retries_reached"
     assert result["retry_count"] == result["max_retries"] == 2
     assert result["investigation_complete"] is True
@@ -185,6 +211,11 @@ def test_full_pipeline_verified_route_with_no_filings_and_no_news():
         "broaden_news_search",
     }
     assert all(h["status"] == "no_new_evidence" for h in result["investigation_history"])
+    # Phase 8: final_assessment runs exactly once, only after the loop ends.
+    assert result["status"] == "final_assessment_completed"
+    assert result["final_assessment_status"] == "completed"
+    assert result["final_verdict"]["verdict"] == "caution"
+    assert result["final_verdict"]["investigation_attempts"] == 2
 
 
 def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
@@ -240,11 +271,15 @@ def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
     # filing is recent, and news search already succeeded with a relevant
     # article - no allowlisted action addresses the remaining gap, so the
     # loop stops immediately rather than retrying pointlessly.
-    assert result["status"] == "investigation_stopped"
     assert result["retry_status"] == "stopped"
     assert result["retry_count"] == 0
     assert result["investigation_complete"] is True
     assert result["investigation_history"] == []
+    # Phase 8: final_assessment still runs once even when the loop stopped
+    # immediately (zero retries) rather than hitting the retry bound.
+    assert result["status"] == "final_assessment_completed"
+    assert result["final_assessment_status"] == "completed"
+    assert result["final_verdict"]["investigation_attempts"] == 0
 
 
 def test_news_investigation_failure_is_reported_not_hidden():
@@ -270,11 +305,15 @@ def test_news_investigation_failure_is_reported_not_hidden():
     # loop also tries fetch_additional_filing (still no filings), and then
     # hits the hard retry bound - the failure is reported, never hidden or
     # silently swallowed into a fabricated success.
-    assert result["status"] == "investigation_max_retries_reached"
+    assert result["retry_status"] == "max_retries_reached"
     assert result["retry_count"] == result["max_retries"] == 2
     history_by_action = {h["action_type"]: h for h in result["investigation_history"]}
     assert history_by_action["search_recent_news"]["status"] == "failed"
     assert history_by_action["fetch_additional_filing"]["status"] == "no_new_evidence"
+    # Phase 8: the final assessment still runs and completes over this
+    # incomplete evidence - the earlier failure remains visible in history.
+    assert result["status"] == "final_assessment_completed"
+    assert result["final_assessment_status"] == "completed"
 
 
 def test_full_pipeline_ambiguous_route_skips_filing_and_news():
@@ -340,9 +379,9 @@ def test_state_preserves_user_query_and_reserved_fields_across_pipeline():
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
     assert result["user_query"] == "Check American Red Cross in DC"
-    # Fields reserved for Phase 7+ must never be fabricated by earlier nodes.
+    # Fields still reserved (never used by any phase through Phase 8) must
+    # never be fabricated by any node.
     assert result.get("organization") is None
-    assert result.get("final_verdict") is None
     assert result.get("evidence") is None
     assert result.get("confidence") is None
     # Phase 3 legitimately populates `filings` now (previously reserved/unused).
@@ -353,6 +392,8 @@ def test_state_preserves_user_query_and_reserved_fields_across_pipeline():
     assert len(result["news_items"]) == 1
     # Phase 6 legitimately populates `critic_assessment` now.
     assert result["critic_assessment"]["evidence_status"] == "needs_more_evidence"
+    # Phase 8 legitimately populates `final_verdict` now (previously reserved/unused).
+    assert result["final_verdict"]["verdict"] == "caution"
 
 
 def test_get_graph_is_cached():

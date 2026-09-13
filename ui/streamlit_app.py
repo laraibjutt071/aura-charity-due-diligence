@@ -14,6 +14,12 @@ score; every status shown is the actual status the corresponding node
 reported, never a simulated delay. A metric with missing inputs is always
 shown as "Not calculable," never 0; news coverage always preserves whether
 the source reported an allegation or a confirmed/official finding.
+Phase 7 streams the bounded self-correction loop
+(retry_decision/investigation_action) as it actually runs. Phase 8 adds
+the final, explainable verdict (final_assessment) - one of Favorable /
+Caution / Significant Concerns / Insufficient Evidence, with source-linked
+reasons, limitations, and unresolved questions - never a "safe to
+donate"/"do not donate" instruction and never a numeric risk/trust score.
 
 Run with:
     streamlit run ui/streamlit_app.py
@@ -49,6 +55,16 @@ from ui.components.investigation_card import (  # noqa: E402
     render_investigation_summary,
 )
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
+from ui.components.verdict_card import (  # noqa: E402
+    render_concerns,
+    render_evidence_sources,
+    render_final_assessment_unavailable,
+    render_key_reasons,
+    render_limitations,
+    render_positive_indicators,
+    render_unresolved_questions,
+    render_verdict_card,
+)
 from ui.components.news_timeline import (  # noqa: E402
     render_news_evidence_list,
     render_news_no_results,
@@ -206,6 +222,16 @@ def _run_investigation(query: str) -> dict:
                         st.write(f"○ {action_label}: no new evidence found")
                     else:
                         st.write(f"✗ {action_label}: {result.get('error') or 'action failed'}")
+
+                elif node_name == "final_assessment":
+                    st.write("🔎 AURA is preparing the final assessment...")
+                    final_assessment_status = partial.get("final_assessment_status")
+                    if final_assessment_status == "completed":
+                        verdict_label = (partial.get("final_verdict") or {}).get("verdict", "unknown")
+                        st.write(f"✓ Final assessment complete ({verdict_label.replace('_', ' ')})")
+                    else:
+                        errors = partial.get("final_assessment_errors", [])
+                        st.write(f"✗ {errors[-1] if errors else 'Final assessment unavailable.'}")
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
@@ -217,7 +243,13 @@ def _run_investigation(query: str) -> dict:
         news_status = state.get("news_status")
         critic_status = state.get("critic_status")
         retry_status = state.get("retry_status")
-        if final_identity == "verified" and retry_status in ("completed", "max_retries_reached", "stopped"):
+        final_assessment_status = state.get("final_assessment_status")
+        if final_identity == "verified" and final_assessment_status == "completed":
+            verdict_label = (state.get("final_verdict") or {}).get("verdict", "").replace("_", " ")
+            status.update(label=f"Final assessment complete ({verdict_label})", state="complete")
+        elif final_identity == "verified" and final_assessment_status == "unavailable":
+            status.update(label="Investigation complete - final assessment unavailable", state="complete")
+        elif final_identity == "verified" and retry_status in ("completed", "max_retries_reached", "stopped"):
             status.update(label="Investigation complete (self-correction loop finished)", state="complete")
         elif final_identity == "verified" and critic_status == "completed":
             status.update(label="Evidence assessment complete", state="complete")
@@ -319,7 +351,25 @@ def _render_result(state: dict) -> None:
             render_investigation_history(state.get("investigation_history", []))
             render_investigation_summary(state)
 
-        if retry_status is not None:
+        final_assessment_status = state.get("final_assessment_status")
+        if final_assessment_status is not None:
+            st.markdown("**AURA Final Assessment**")
+            if final_assessment_status == "completed":
+                verdict = state["final_verdict"]
+                catalog_by_id = {e["evidence_id"]: e for e in state.get("evidence_catalog", [])}
+                render_verdict_card(verdict)
+                render_key_reasons(verdict, catalog_by_id)
+                render_concerns(verdict, catalog_by_id)
+                render_positive_indicators(verdict, catalog_by_id)
+                render_limitations(verdict)
+                render_unresolved_questions(verdict)
+                render_evidence_sources(verdict)
+            else:
+                render_final_assessment_unavailable(state.get("final_assessment_errors", []))
+
+        if final_assessment_status is not None:
+            active_index = 8
+        elif retry_status is not None:
             active_index = 7
         elif critic_status is not None:
             active_index = 6

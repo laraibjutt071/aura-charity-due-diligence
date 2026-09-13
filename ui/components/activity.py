@@ -1,7 +1,10 @@
-"""Agent activity placeholder - visualizes the future agentic pipeline.
+"""Agent activity display - the real AURA pipeline, Phase 1 through Phase 8.
 
-Phase 1 renders these steps in a neutral "pending" state only. No step is
-ever marked complete here, since no real investigation logic exists yet.
+`active_index` is a count of steps already completed (not a raw list
+index coincidentally aligned) - the step at that position is highlighted
+as "next/in progress," everything before it is "done." Phase 8's
+`final_assessment` closes this list: there is no further phase beyond it
+in this project yet.
 """
 import streamlit as st
 
@@ -13,7 +16,6 @@ PIPELINE_STEPS = [
     "News Search",
     "Critic",
     "Self-Correction Loop",
-    "Verification",
     "Final Verdict",
 ]
 

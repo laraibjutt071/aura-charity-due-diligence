@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-7 Scope
+## Phase 1-8 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -78,8 +78,25 @@ loop is hard-bounded by `AURA_MAX_INVESTIGATION_RETRIES` (default 2,
 meaning at most 3 Critic calls per investigation) and each action type
 may run at most once per investigation, both of which guarantee
 termination. A verified organization's EIN is never silently switched
-mid-loop. No final verdict, donation recommendation, or risk score is
-produced yet - that remains Phase 8+.
+mid-loop.
+
+**Phase 8** adds the **Final Verdict & Explainability** agent: once the
+Phase 7 loop ends (never before), Claude synthesizes the final evidence
+state - including the investigation history and retry outcome - into a
+`FinalVerdict`: one of `favorable` / `caution` / `significant_concerns` /
+`insufficient_evidence`, with a `confidence` **in the assessment itself**
+(never in the organization), source-linked key reasons/concerns/positive
+indicators, limitations, and unresolved questions. Every citation must
+reference an `evidence_id` from a deterministic, Python-built catalog
+(`app/services/evidence_catalog.py`) - **Claude cannot invent a source,
+URL, EIN, filing year, or fact**; an unsupported reference discards the
+whole assessment. If the Evidence Critic never completed, Claude is never
+even asked for a final assessment - a safe `insufficient_evidence`
+verdict is produced in pure Python instead, and if the Critic's own final
+judgment was `insufficient_evidence`, Claude cannot override that back to
+a stronger conclusion. **There is still no numeric risk/trust/safety
+score, no donation amount, and no "you should/shouldn't donate"
+instruction anywhere** - the schema has no field that could express one.
 
 - Natural-language → structured `CharitySearchQuery` (Claude + deterministic EIN regex)
 - Real ProPublica Nonprofit Explorer API client (`app/services/propublica_client.py`)
@@ -101,14 +118,17 @@ produced yet - that remains Phase 8+.
 - Deterministic investigation planner (`app/services/investigation_planner.py`) and action
   executor (`app/services/investigation_actions.py`) - an allowlisted `InvestigationActionType`
   `Literal` makes an out-of-allowlist action structurally unrepresentable
+- Deterministic evidence-reference catalog (`app/services/evidence_catalog.py`) - Python
+  generates every citable `evidence_id`; Claude may only cite one, never invent one
 - `POST /api/v1/charities/identify`, `POST /api/v1/charities/{ein}/filings`,
   `POST /api/v1/charities/{ein}/financial-metrics`, `POST /api/v1/charities/{ein}/news`,
-  `POST /api/v1/charities/{ein}/evidence-assessment`, and
-  `POST /api/v1/charities/{ein}/investigate` FastAPI endpoints
+  `POST /api/v1/charities/{ein}/evidence-assessment`, `POST /api/v1/charities/{ein}/investigate`,
+  and `POST /api/v1/charities/{ein}/final-assessment` FastAPI endpoints
 - Streamlit chatbot wired to the real workflow, with live per-node investigation progress
-  (including the self-correction loop's actions and outcome), a financial evidence dashboard, a
-  metrics dashboard, a recent-news section, and an evidence review section — no judgments, no
-  risk scores, no donation recommendation anywhere
+  (including the self-correction loop's actions/outcome and the final assessment), a financial
+  evidence dashboard, a metrics dashboard, a recent-news section, an evidence review section, and
+  a final verdict card — no judgments beyond the documented verdict categories, no numeric risk
+  scores, no donation recommendation anywhere
 - Test suite (mocked by default; optional live ProPublica + NewsAPI.org + Claude tests)
 
 ## Architecture
@@ -150,15 +170,15 @@ LangGraph     (app/agents/graph.py)
   │                                                                                         no safe action / critic down) ◀───────┘        │
   │                                                                                                    │                        (action_selected)
   │                                                                                                    ▼                                  ▼
-  │                                                                                                   END                     investigation_action
-  │                                                                                                                        (one allowlisted action -
-  │                                                                                                                         fetch_additional_filing /
-  │                                                                                                                         search_recent_news /
-  │                                                                                                                         broaden_news_search /
-  │                                                                                                                         verify_identity_context;
-  │                                                                                                                         reuses Phase 3/5 services,
-  │                                                                                                                         no new API client, no
-  │                                                                                                                         arbitrary URL/shell exec)
+  │                                                                                          final_assessment (Phase 8)      investigation_action
+  │                                                                                          runs exactly once, only          (one allowlisted action -
+  │                                                                                          after the loop ends; cites       fetch_additional_filing /
+  │                                                                                          only a Python-built evidence     search_recent_news /
+  │                                                                                          catalog - never invents a        broaden_news_search /
+  │                                                                                          source, URL, EIN, or fact        verify_identity_context;
+  │                                                                                                    │                      reuses Phase 3/5 services,
+  │                                                                                                    ▼                      no new API client, no
+  │                                                                                                   END                     arbitrary URL/shell exec)
   │                                                                                                                                    │
   │                                                                                                                                    └──▶ loops back to evidence_critic
 ```
@@ -174,19 +194,22 @@ and services — no logic is duplicated between them.
 The LLM layer is abstracted behind `app.llm.provider.LLMProvider` so the rest
 of the app never depends on the Anthropic SDK directly — `AnthropicProvider`
 is the only concrete implementation, and it is the sole LLM backend for AURA
-(the Phase 6 Critic reuses it - no second Anthropic client anywhere). No
-other LLM vendor is used anywhere in this project. Identity resolution,
-filing selection/parsing, financial ratio calculation, and news
-relevance/classification are all **deterministic Python, never an LLM
-call** — every confidence score, every extracted financial figure, every
-computed ratio, and every news claim classification is explainable,
-reproducible, and traceable back to the exact source field(s) or keyword
-match it came from. A figure or ratio the source filing can't support is
-always `null` (`not_calculable`); a claim the source only alleges is
-always labeled `reported_allegation`, never upgraded to a confirmed fact.
-Claude's one role in this pipeline (Phase 6) is judging whether that
-already-assembled evidence is *sufficient*, never generating or altering
-any of it.
+(the Phase 6 Critic and the Phase 8 final assessment agent both reuse it -
+no second Anthropic client anywhere). No other LLM vendor is used anywhere
+in this project. Identity resolution, filing selection/parsing, financial
+ratio calculation, news relevance/classification, and the Phase 7 retry
+decision are all **deterministic Python, never an LLM call** — every
+confidence score, every extracted financial figure, every computed ratio,
+and every news claim classification is explainable, reproducible, and
+traceable back to the exact source field(s) or keyword match it came
+from. A figure or ratio the source filing can't support is always `null`
+(`not_calculable`); a claim the source only alleges is always labeled
+`reported_allegation`, never upgraded to a confirmed fact. Claude's roles
+in this pipeline are: (Phase 6) judging whether already-assembled evidence
+is *sufficient*, and (Phase 8) synthesizing the *final* evidence state
+into an explainable verdict, citing only a Python-built evidence catalog
+- in neither role does Claude generate, alter, or invent the underlying
+evidence, and in no phase does Claude decide the graph's own routing.
 
 ## Project Structure
 
@@ -205,7 +228,7 @@ app/
   llm/provider.py             LLMProvider abstract interface
   llm/anthropic_provider.py   Claude implementation
   llm/structured_output.py    Shared JSON-from-Claude-response extraction helper
-  agents/graph.py             LangGraph state + all eleven workflow nodes (incl. Phase 7 loop)
+  agents/graph.py             LangGraph state + all twelve workflow nodes (incl. Phase 7 loop + Phase 8 final_assessment)
   agents/intake.py            Claude-backed NL -> CharitySearchQuery agent
   services/propublica_client.py     Real ProPublica API client (org search/lookup + filings)
   services/identity_resolution.py   Deterministic candidate matching + confidence
@@ -221,6 +244,9 @@ app/
   services/evidence_critic.py       Claude-backed evidence assessment + hallucination defense
   services/investigation_planner.py Deterministic action-selection logic (pure, no I/O)
   services/investigation_actions.py Allowlisted action execution (reuses Phase 3/5 services)
+  services/investigation_orchestrator.py  Shared evidence-assembly + Phase 7 loop (used by both /investigate and /final-assessment)
+  services/evidence_catalog.py      Deterministic evidence-reference ID catalog (Phase 8)
+  services/final_assessment.py      Claude-backed final verdict + evidence-reference validation
   schemas/common.py           Shared Pydantic response models
   schemas/charity.py          CharitySearchQuery, OrganizationCandidate, etc.
   schemas/filing.py           FilingRecord, FinancialEvidence, FilingSelectionResult
@@ -228,13 +254,15 @@ app/
   schemas/news.py             NewsArticle, NewsEvidence, NewsInvestigationResult
   schemas/critic.py           CriticEvidencePacket, CriticAssessment, CriticFinding
   schemas/investigation.py    InvestigationAction, InvestigationActionResult, InvestigationLoopSummary
+  schemas/verdict.py          FinalVerdict, EvidenceReference, FinalEvidencePacket
   api/routes/investigate.py   POST /{ein}/investigate endpoint (EIN-based, mirrors evidence_assessment.py)
+  api/routes/final_assessment.py  POST /{ein}/final-assessment endpoint
 ui/
   streamlit_app.py            Streamlit entrypoint
   components/                 Header, chat input, empty state, activity,
                                result card, filing card, evidence dashboard,
                                metrics dashboard, filing history, news card,
-                               news timeline, critic card, investigation card,
+                               news timeline, critic card, investigation card, verdict card,
                                error states
   styles/aura.css             AURA design system
 tests/                        pytest suite
@@ -307,6 +335,7 @@ Ollama, or other third-party/local models are used.
 | POST | `/api/v1/charities/{ein}/news` | Search recent news for a verified EIN's organization and return classified evidence. |
 | POST | `/api/v1/charities/{ein}/evidence-assessment` | Assemble all evidence for a verified EIN and run one Claude Evidence Critic pass. |
 | POST | `/api/v1/charities/{ein}/investigate` | Assemble evidence, run the Evidence Critic, and run the bounded, self-correcting Phase 7 investigation loop for a verified EIN. |
+| POST | `/api/v1/charities/{ein}/final-assessment` | Run the full Phase 7 loop, then produce the Phase 8 final, explainable, source-grounded verdict for a verified EIN. |
 
 Example:
 
@@ -570,11 +599,91 @@ injection defense.
   selected - returned in both the LangGraph state and the
   `POST /api/v1/charities/{ein}/investigate` response body
   (`InvestigationLoopSummary`).
-- **Still no verdict:** `final_verdict`, `evidence`, and `confidence`
-  remain reserved and unpopulated - Phase 7 never produces a donation
-  recommendation or risk score. Phase 8 will consume
-  `investigation_history` and the final `critic_assessment`, not replace
-  them.
+- **Still no verdict (through Phase 7):** `final_verdict`, `evidence`, and
+  `confidence` remained reserved and unpopulated - Phase 7 never produced
+  a donation recommendation or risk score. Phase 8 (below) is what
+  finally populates `final_verdict`.
+
+## Final Verdict & Explainability (Phase 8)
+
+- **Purpose:** synthesize the *final* Phase 2-7 evidence state - including
+  the investigation history and how/why the retry loop ended - into one
+  structured, source-grounded, honestly-uncertain conclusion. This is the
+  first phase allowed to produce a conclusion, but it is built to never
+  claim more than the evidence supports.
+- **Three distinct concepts, kept separate throughout:** (A) evidence -
+  what sources actually report (Phases 2-5); (B) evidence assessment -
+  whether that evidence is sufficient (Phase 6's `CriticAssessment`); (C)
+  final due-diligence assessment - a conclusion synthesized from A and B,
+  together with their limitations (`FinalVerdict`, this phase).
+- **Verdict categories** (`app/schemas/verdict.py`, `FinalVerdictCategory`):
+  - `favorable` - available evidence does not reveal significant concerns
+    within the scope investigated. **Never** "guaranteed safe," "fraud-free,"
+    or "definitely donate."
+  - `caution` - evidence contains limitations, moderate concerns, or
+    unresolved issues worth considering.
+  - `significant_concerns` - evidence contains substantial, source-supported
+    concerns. **Never** "criminal" or "fraudulent" unless an authoritative
+    source in the evidence explicitly establishes that.
+  - `insufficient_evidence` - available evidence is not sufficient to
+    responsibly reach a stronger conclusion. Chosen deliberately more often
+    than forced confidence - honest uncertainty is a feature, not a
+    shortfall.
+- **`confidence` semantics:** confidence that **this assessment** is
+  well-supported by the evidence supplied - explicitly documented (schema
+  docstring + system prompt) as never a probability that the organization
+  itself is trustworthy.
+- **No numeric score anywhere:** no `risk_score`, `safety_score`,
+  `trust_score`, or `donation_score` field exists on any Phase 8 schema -
+  `verdict` is a closed 4-value category, not a number, and no donation
+  amount is ever produced. Verified directly by
+  `test_final_verdict_schema_has_no_numeric_score_field`.
+- **Evidence-reference catalog** (`app/services/evidence_catalog.py`):
+  every citable fact is assigned a deterministic ID (`ORG-001`,
+  `FILING-001`, `FIN-001`, `NEWS-001`, `NEWS-002`, ..., `CRITIC-001`,
+  `INVESTIGATION-001`, ...) by plain Python reading already-verified
+  state. Claude may only *cite* an ID from this catalog inside each
+  `key_reasons`/`positive_indicators`/`concerns` entry's `evidence_refs` -
+  it cannot invent a source, title, URL, or date for one.
+- **Two-layer trust model** (mirrors Phase 6 exactly):
+  1. **Schema validation** - an invalid `verdict`/`confidence` enum value
+     or a missing required field is rejected outright
+     (`FinalAssessmentValidationError`).
+  2. **Reference validation** - every `evidence_refs` ID is checked against
+     the supplied catalog, and free text is scanned for URLs/EINs absent
+     from the packet - any unsupported reference discards the *entire*
+     assessment, exactly like Phase 6's hallucination defense.
+- **Two deterministic safety overrides**, both driven by the Critic's own
+  prior judgment rather than a new heuristic:
+  1. If `critic_status != "completed"`, Claude is **never even asked** for
+     a final assessment - a deterministic `insufficient_evidence` verdict
+     is produced directly in Python (zero LLM calls, zero risk of asking a
+     model to reason over an assessment that doesn't exist).
+  2. If the Critic's own final `evidence_status` was
+     `"insufficient_evidence"`, any other verdict Claude proposes is
+     overridden back to `insufficient_evidence` - Claude does not get to
+     override the Critic's own sufficiency judgment from one node earlier.
+- **Provenance stamped by Python, never trusted from Claude:** `model`,
+  `generated_at`, `investigated_sources`, and `investigation_attempts` are
+  all overwritten after validation from real settings/state, regardless of
+  what Claude's JSON output claimed for them - verified directly by
+  `test_provenance_stamped_by_python_not_trusted_from_claude`.
+- **LangGraph integration:** `final_assessment` is a new terminal node that
+  runs **exactly once**, only after `retry_decision` decides the Phase 7
+  loop is over (sufficient evidence, max retries, no safe action, or
+  critic unavailable) - **never inside the loop itself**.
+- **API endpoint:** `POST /api/v1/charities/{ein}/final-assessment`
+  reuses `app/services/investigation_orchestrator.py` (the same Phase 7
+  evidence-assembly + bounded-loop logic the `/investigate` endpoint uses)
+  to reach the final evidence state, then runs one final assessment over
+  it. A final-assessment failure is still a `200` with
+  `final_assessment_status: "unavailable"` - the assembled evidence
+  remains valid even when the verdict itself couldn't be produced.
+- **Streamlit UI:** `ui/components/verdict_card.py` renders the verdict,
+  its confidence, source-linked key reasons/concerns/positive indicators
+  (each showing which evidence it cites), limitations, unresolved
+  questions, and investigated sources - always framed as "based on the
+  evidence AURA reviewed," never as a guarantee or a donation instruction.
 
 ## Run Locally
 
@@ -634,7 +743,6 @@ RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica c
 
 ## Future Phases
 
-- **Phase 8** — Verdict (confidence-aware final due-diligence output)
 - **Phase 9** — Advanced UI (full investigation dashboard, live agent trace)
 - **Phase 10** — LangSmith (tracing/observability)
 - **Phase 11** — MCP (Model Context Protocol tool integrations)

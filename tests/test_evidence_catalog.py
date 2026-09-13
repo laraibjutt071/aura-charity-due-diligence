@@ -1,0 +1,98 @@
+"""Tests for the deterministic Phase 8 evidence-reference catalog.
+
+Every ID/title/source/url/date here comes from plain Python reading
+already-verified state - never from an LLM - so these tests need no
+fakes beyond plain dicts.
+"""
+from app.services.evidence_catalog import build_evidence_catalog
+
+ORG = {"name": "American National Red Cross", "ein": "53-0196605", "state": "DC", "city": "Washington"}
+FILING = {
+    "filing_id": "53-0196605-202306", "form_type": "990", "filing_year": 2023,
+    "tax_period": "202306", "freshness_status": "recent", "document_url": "https://example.org/filing.pdf",
+}
+NEWS_EVIDENCE = [
+    {
+        "article": {"title": "Article A", "publisher": "Example News", "url": "https://example.com/a", "published_at": "2026-08-01"},
+        "claim_type": "financial_misconduct", "evidence_status": "reported_allegation",
+    },
+    {
+        "article": {"title": "Article B", "publisher": "Example News 2", "url": "https://example.com/b", "published_at": "2026-08-02"},
+        "claim_type": "award", "evidence_status": "reported_event",
+    },
+]
+CRITIC_ASSESSMENT = {"evidence_status": "needs_more_evidence", "generated_at": "2026-09-13T00:00:00Z"}
+INVESTIGATION_HISTORY = [
+    {"action_type": "fetch_additional_filing", "status": "no_new_evidence", "result_summary": "No newer filing.", "executed_at": "2026-09-13T00:00:00Z"},
+]
+
+
+def test_empty_state_produces_empty_catalog():
+    assert build_evidence_catalog({}) == []
+
+
+def test_organization_produces_org_001():
+    catalog = build_evidence_catalog({"selected_organization": ORG})
+    org_refs = [e for e in catalog if e.evidence_id == "ORG-001"]
+    assert len(org_refs) == 1
+    assert org_refs[0].evidence_type == "organization"
+    assert "53-0196605" in org_refs[0].summary
+
+
+def test_filing_produces_filing_001_with_real_url():
+    catalog = build_evidence_catalog({"selected_filing": FILING})
+    filing_refs = [e for e in catalog if e.evidence_id == "FILING-001"]
+    assert len(filing_refs) == 1
+    assert filing_refs[0].source_url == "https://example.org/filing.pdf"
+
+
+def test_financial_metrics_produce_fin_001():
+    catalog = build_evidence_catalog({"financial_metrics": {"metrics_status": "partial"}})
+    fin_refs = [e for e in catalog if e.evidence_id == "FIN-001"]
+    assert len(fin_refs) == 1
+
+
+def test_news_evidence_produces_sequential_news_ids():
+    catalog = build_evidence_catalog({"news_evidence": NEWS_EVIDENCE})
+    news_refs = [e for e in catalog if e.evidence_type == "news"]
+    assert [e.evidence_id for e in news_refs] == ["NEWS-001", "NEWS-002"]
+    assert news_refs[0].title == "Article A"
+    assert news_refs[0].source_url == "https://example.com/a"
+
+
+def test_critic_assessment_produces_critic_001():
+    catalog = build_evidence_catalog({"critic_assessment": CRITIC_ASSESSMENT})
+    critic_refs = [e for e in catalog if e.evidence_id == "CRITIC-001"]
+    assert len(critic_refs) == 1
+    assert "needs_more_evidence" in critic_refs[0].summary
+
+
+def test_investigation_history_produces_sequential_investigation_ids():
+    catalog = build_evidence_catalog({"investigation_history": INVESTIGATION_HISTORY})
+    inv_refs = [e for e in catalog if e.evidence_type == "investigation_action"]
+    assert [e.evidence_id for e in inv_refs] == ["INVESTIGATION-001"]
+
+
+def test_full_state_produces_all_reference_types_in_order():
+    state = {
+        "selected_organization": ORG,
+        "selected_filing": FILING,
+        "financial_metrics": {"metrics_status": "partial"},
+        "news_evidence": NEWS_EVIDENCE,
+        "critic_assessment": CRITIC_ASSESSMENT,
+        "investigation_history": INVESTIGATION_HISTORY,
+    }
+    catalog = build_evidence_catalog(state)
+    ids = [e.evidence_id for e in catalog]
+    assert ids == ["ORG-001", "FILING-001", "FIN-001", "NEWS-001", "NEWS-002", "CRITIC-001", "INVESTIGATION-001"]
+
+
+def test_every_evidence_id_is_unique():
+    state = {
+        "selected_organization": ORG, "selected_filing": FILING,
+        "financial_metrics": {"metrics_status": "partial"}, "news_evidence": NEWS_EVIDENCE,
+        "critic_assessment": CRITIC_ASSESSMENT, "investigation_history": INVESTIGATION_HISTORY,
+    }
+    catalog = build_evidence_catalog(state)
+    ids = [e.evidence_id for e in catalog]
+    assert len(ids) == len(set(ids))

@@ -34,18 +34,36 @@ SUFFICIENT = {
     "reasoning_summary": "Evidence is now sufficient.", "recommended_next_investigation": [],
 }
 
+# Deliberately cites no evidence_refs so this fixture is valid regardless
+# of which evidence catalog a given test's state actually produces.
+FINAL_VERDICT_PAYLOAD = {
+    "verdict": "favorable", "confidence": "medium",
+    "summary": "Within the scope investigated, no significant concerns were found.",
+    "key_reasons": [], "positive_indicators": [], "concerns": [],
+    "limitations": [], "unresolved_questions": [], "evidence_coverage": "partial",
+    "investigated_sources": [], "investigation_attempts": 0,
+}
+
 
 class SequencedCriticProvider(LLMProvider):
-    """Returns INTAKE_PAYLOAD for intake calls and walks through a
-    scripted list of critic payloads, one per successive critic call -
-    the last payload repeats if the loop calls the critic more times than
-    scripted (defensive; should not happen given max_retries)."""
+    """Returns INTAKE_PAYLOAD for intake calls, walks through a scripted
+    list of critic payloads (one per successive critic call - the last
+    payload repeats if the loop calls the critic more times than scripted,
+    defensive; should not happen given max_retries), and answers the
+    Phase 8 final assessment prompt with a fixed, evidence_refs-free
+    verdict payload (final assessment behavior itself is covered by
+    tests/test_final_assessment.py - this fixture only needs to prove the
+    graph reaches and completes that node)."""
 
     def __init__(self, critic_payloads: list[dict]):
         self._critic_payloads = critic_payloads
         self.critic_call_count = 0
+        self.final_assessment_call_count = 0
 
     def invoke(self, prompt, *, system=None):
+        if system and "Final Assessment agent" in system:
+            self.final_assessment_call_count += 1
+            return LLMResponse(text=json.dumps(FINAL_VERDICT_PAYLOAD), model="fake-model")
         if system and "Evidence Critic" in system:
             index = min(self.critic_call_count, len(self._critic_payloads) - 1)
             payload = self._critic_payloads[index]
@@ -114,7 +132,6 @@ def test_loop_iterates_once_and_terminates_on_sufficient_evidence():
 
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
-    assert result["status"] == "investigation_completed"
     assert result["retry_status"] == "completed"
     assert result["retry_count"] == 1
     assert len(result["investigation_history"]) == 1
@@ -125,6 +142,10 @@ def test_loop_iterates_once_and_terminates_on_sufficient_evidence():
     # Newly-found evidence is reflected in state, not fabricated.
     assert result["financial_evidence_status"] == "available"
     assert result["selected_filing"]["filing_id"] == USABLE_FILING.filing_id
+    # Phase 8: final_assessment runs exactly once, after the loop ends.
+    assert result["status"] == "final_assessment_completed"
+    assert provider.final_assessment_call_count == 1
+    assert result["final_verdict"]["investigation_attempts"] == 1
 
 
 def test_loop_never_repeats_the_same_action_type():
@@ -141,7 +162,8 @@ def test_loop_never_repeats_the_same_action_type():
 
     action_types = [h["action_type"] for h in result["investigation_history"]]
     assert len(action_types) == len(set(action_types)), "an action type repeated"
-    assert result["status"] == "investigation_max_retries_reached"
+    assert result["retry_status"] == "max_retries_reached"
+    assert result["status"] == "final_assessment_completed"
 
 
 def test_verified_organization_ein_never_changes_across_the_loop():
@@ -165,7 +187,8 @@ def test_max_retries_is_configurable_via_build_graph_parameter():
 
     assert result["max_retries"] == 1
     assert result["retry_count"] == 1
-    assert result["status"] == "investigation_max_retries_reached"
+    assert result["retry_status"] == "max_retries_reached"
+    assert result["status"] == "final_assessment_completed"
 
 
 def test_state_from_earlier_phases_is_preserved_through_the_loop():
@@ -178,8 +201,9 @@ def test_state_from_earlier_phases_is_preserved_through_the_loop():
     assert result["user_query"] == "Check American Red Cross in DC"
     assert result["identity_status"] == "verified"
     assert result["identity_confidence"] == "HIGH"
-    # Phase 8's reserved fields must still never be fabricated.
-    assert result.get("final_verdict") is None
+    # Phase 8 legitimately populates `final_verdict` now; `evidence` and
+    # `confidence` remain reserved and must still never be fabricated.
+    assert result["final_verdict"]["verdict"] == "favorable"
     assert result.get("evidence") is None
     assert result.get("confidence") is None
 

@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from app.api.routes.charities import router as charities_router
 from app.api.routes.evidence_assessment import router as evidence_assessment_router
 from app.api.routes.filings import router as filings_router
+from app.api.routes.final_assessment import router as final_assessment_router
 from app.api.routes.health import router as health_router
 from app.api.routes.investigate import router as investigate_router
 from app.api.routes.metrics import router as metrics_router
@@ -39,8 +40,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AURA API",
-    description="AURA - Charity Due Diligence Agent. Phase 7: agentic investigation & self-correction loop.",
-    version="0.7.0",
+    description="AURA - Charity Due Diligence Agent. Phase 8: final verdict & explainability.",
+    version="0.8.0",
     lifespan=lifespan,
 )
 
@@ -52,3 +53,4 @@ app.include_router(metrics_router)
 app.include_router(news_router)
 app.include_router(evidence_assessment_router)
 app.include_router(investigate_router)
+app.include_router(final_assessment_router)

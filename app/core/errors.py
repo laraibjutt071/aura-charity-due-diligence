@@ -324,6 +324,36 @@ class InvestigationIdentityMismatchError(InvestigationError):
     error_code = "INVESTIGATION_IDENTITY_MISMATCH"
 
 
+class FinalAssessmentError(AuraError):
+    """Base class for errors performing the Phase 8 final assessment."""
+
+    status_code = 502
+    user_message = "AURA could not complete the final assessment."
+    error_code = "FINAL_ASSESSMENT_ERROR"
+
+
+class FinalAssessmentParsingError(FinalAssessmentError):
+    """Raised when Claude's final assessment cannot be understood as JSON."""
+
+    status_code = 502
+    user_message = "AURA's final assessment could not be understood. Please try again."
+    error_code = "FINAL_ASSESSMENT_PARSING_ERROR"
+
+
+class FinalAssessmentValidationError(FinalAssessmentError):
+    """Raised when Claude's final verdict fails schema or reference validation.
+
+    Covers both a structurally invalid response (wrong enum value, missing
+    field) and a response that cites an evidence_id, URL, or EIN not
+    present in the supplied evidence catalog/packet - the verdict is
+    discarded in either case rather than silently accepted.
+    """
+
+    status_code = 502
+    user_message = "AURA's final assessment failed validation and was discarded."
+    error_code = "FINAL_ASSESSMENT_VALIDATION_ERROR"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 
