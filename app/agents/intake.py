@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from app.core.errors import IntakeParsingError, IntakeValidationError
 from app.core.logging import get_logger
 from app.llm.provider import LLMProvider
+from app.llm.structured_output import extract_json_object
 from app.schemas.charity import CharitySearchQuery, normalize_ein
 
 logger = get_logger("agents.intake")
@@ -48,17 +49,6 @@ def _extract_ein(raw_query: str) -> str | None:
         return None
 
 
-def _extract_json_object(text: str) -> dict:
-    stripped = text.strip()
-    stripped = re.sub(r"^```(?:json)?", "", stripped).strip()
-    stripped = re.sub(r"```$", "", stripped).strip()
-    start = stripped.find("{")
-    end = stripped.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        raise ValueError("no JSON object found in model response")
-    return json.loads(stripped[start : end + 1])
-
-
 def parse_charity_query(raw_query: str, provider: LLMProvider) -> CharitySearchQuery:
     """Convert a raw user query into a validated CharitySearchQuery.
 
@@ -79,7 +69,7 @@ def parse_charity_query(raw_query: str, provider: LLMProvider) -> CharitySearchQ
     logger.info("Intake: sending query to Claude for structured extraction")
     try:
         response = provider.invoke(cleaned, system=_SYSTEM_PROMPT)
-        extracted = _extract_json_object(response.text)
+        extracted = extract_json_object(response.text)
     except (ValueError, json.JSONDecodeError) as exc:
         logger.error("Intake: failed to parse Claude response as JSON")
         raise IntakeParsingError(log_detail=str(exc)) from exc

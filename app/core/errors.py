@@ -260,6 +260,36 @@ class NewsMalformedResponseError(NewsError):
     error_code = "NEWS_MALFORMED_RESPONSE"
 
 
+class CriticError(AuraError):
+    """Base class for errors performing the Phase 6 evidence assessment."""
+
+    status_code = 502
+    user_message = "AURA could not complete the evidence assessment."
+    error_code = "CRITIC_ERROR"
+
+
+class CriticParsingError(CriticError):
+    """Raised when Claude's structured assessment cannot be understood as JSON."""
+
+    status_code = 502
+    user_message = "AURA's evidence assessment could not be understood. Please try again."
+    error_code = "CRITIC_PARSING_ERROR"
+
+
+class CriticValidationError(CriticError):
+    """Raised when Claude's assessment fails schema or hallucination validation.
+
+    Covers both a structurally invalid response (wrong enum value, missing
+    field) and a response that references facts (URLs, EINs) not present
+    in the supplied evidence packet - the assessment is discarded in
+    either case rather than silently accepted.
+    """
+
+    status_code = 502
+    user_message = "AURA's evidence assessment failed validation and was discarded."
+    error_code = "CRITIC_VALIDATION_ERROR"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 

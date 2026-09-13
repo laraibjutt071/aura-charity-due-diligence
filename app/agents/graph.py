@@ -43,8 +43,16 @@ filing_selection.py, form990_parser.py, financial_metrics.py, and
 news_investigation.py (+ news_search.py, news_relevance.py,
 news_classification.py, news_dedup.py) for the deterministic logic.
 
-Phase 6+ (evidence critic, agentic retry, final verdict) is NOT
-implemented here.
+`evidence_critic` (Phase 6) is the first node since `intake` to call
+Claude again: it hands a compact, evidence-only packet (see
+app/services/evidence_critic.py) to the same AnthropicProvider and asks it
+to judge whether the assembled evidence is sufficient/fresh/consistent
+enough for a later decision - never a donation recommendation or a risk
+score, and never a re-interpretation of a missing figure as zero or an
+allegation as a proven fact. The response is schema-validated and scanned
+for hallucinated URLs/EINs before being trusted at all.
+
+Phase 7+ (agentic retry, final verdict) is NOT implemented here.
 """
 from functools import lru_cache
 from typing import Any, Callable, Optional, TypedDict
@@ -53,7 +61,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.intake import parse_charity_query
 from app.core.config import get_settings
-from app.core.errors import AuraError, ConfigurationError, FilingNotFoundError
+from app.core.errors import AuraError, ConfigurationError, CriticError, FilingNotFoundError
 from app.core.logging import get_logger
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.provider import LLMProvider
@@ -63,6 +71,7 @@ from app.services.filing_selection import select_filing
 from app.services.filing_service import fetch_filings
 from app.services.financial_metrics import compute_financial_metrics
 from app.services.form990_parser import parse_financial_evidence
+from app.services.evidence_critic import assess_evidence, build_evidence_packet
 from app.services.identity_resolution import resolve_identity
 from app.services.news_investigation import investigate_news
 from app.services.news_search import NewsSearchClient
@@ -89,10 +98,11 @@ class AuraState(TypedDict, total=False):
     `filing_selection_reason`, `financial_evidence`,
     `financial_evidence_status`, `filing_errors`, and `evidence_source`.
     Phase 4 populated the previously reserved `financial_metrics` field
-    and added `financial_metrics_status`. Phase 5 populates the
+    and added `financial_metrics_status`. Phase 5 populated the
     previously reserved `news_items` field (holding raw, deduplicated
-    articles) and adds `news_evidence`, `news_investigation`,
-    `news_status`, `news_errors`, and `news_search_metadata`.
+    articles) and added `news_evidence`, `news_investigation`,
+    `news_status`, `news_errors`, and `news_search_metadata`. Phase 6
+    adds `critic_assessment`, `critic_status`, and `critic_errors`.
     """
 
     user_query: str
@@ -137,6 +147,11 @@ class AuraState(TypedDict, total=False):
     news_status: Optional[str]
     news_errors: list[str]
     news_search_metadata: Optional[dict[str, Any]]
+
+    # Phase 6 - evidence critic agent.
+    critic_assessment: Optional[dict[str, Any]]
+    critic_status: Optional[str]
+    critic_errors: list[str]
 
 
 def _default_provider() -> LLMProvider:
@@ -438,6 +453,60 @@ def _make_news_node(news_client: Optional[NewsSearchClient]) -> Callable[[AuraSt
     return news_node
 
 
+def _make_critic_node(llm_provider: Optional[LLMProvider]) -> Callable[[AuraState], AuraState]:
+    def critic_node(state: AuraState) -> AuraState:
+        packet = build_evidence_packet(
+            organization=state.get("selected_organization"),
+            selected_filing=state.get("selected_filing"),
+            financial_evidence=state.get("financial_evidence"),
+            financial_metrics=state.get("financial_metrics"),
+            news_investigation=state.get("news_investigation"),
+            news_evidence=state.get("news_evidence"),
+        )
+
+        try:
+            provider = llm_provider or _default_provider()
+            assessment = assess_evidence(packet, provider)
+        except RuntimeError:
+            logger.error("Evidence critic failed: AURA is not configured")
+            return {
+                **state,
+                "status": "critic_unavailable",
+                "critic_status": "unavailable",
+                "critic_assessment": None,
+                "critic_errors": [*state.get("critic_errors", []), ConfigurationError().user_message],
+            }
+        except CriticError as exc:
+            logger.error("Evidence critic failed: %s", type(exc).__name__)
+            return {
+                **state,
+                "status": "critic_unavailable",
+                "critic_status": "unavailable",
+                "critic_assessment": None,
+                "critic_errors": [*state.get("critic_errors", []), exc.user_message],
+            }
+        except AuraError as exc:
+            # Covers the reused LLM* errors (auth/timeout/rate limit/connection).
+            logger.error("Evidence critic failed: %s", type(exc).__name__)
+            return {
+                **state,
+                "status": "critic_unavailable",
+                "critic_status": "unavailable",
+                "critic_assessment": None,
+                "critic_errors": [*state.get("critic_errors", []), exc.user_message],
+            }
+
+        logger.info("Evidence critic: assessment completed")
+        return {
+            **state,
+            "critic_assessment": assessment.model_dump(),
+            "critic_status": "completed",
+            "status": "critic_completed",
+        }
+
+    return critic_node
+
+
 def _route_after_intake(state: AuraState) -> str:
     return "lookup" if state.get("status") == "intake_complete" else "end"
 
@@ -460,7 +529,7 @@ def build_graph(
     propublica_client: Optional[ProPublicaClient] = None,
     news_client: Optional[NewsSearchClient] = None,
 ):
-    """Construct and compile the Phase 5 LangGraph.
+    """Construct and compile the Phase 6 LangGraph.
 
     START -> intake -> charity_lookup -> resolve_identity
                                               |
@@ -471,6 +540,8 @@ def build_graph(
                               filing_select -> filing_parse -> financial_health
                                                                     |
                                                              news_investigation
+                                                                    |
+                                                              evidence_critic
                                                                     |
                                                                    END
 
@@ -485,6 +556,10 @@ def build_graph(
     `news_investigation` (Phase 5) only ever runs after a verified
     identity has already produced (or failed to produce) filing/metrics
     data - it never runs for an ambiguous or not-found identity.
+    `evidence_critic` (Phase 6) reuses `llm_provider` - the same Claude
+    provider `intake` used - since both ultimately call the same
+    AnthropicProvider; it always runs after `news_investigation` (no new
+    conditional needed, since that branch is already verified-only).
     """
     graph = StateGraph(AuraState)
     graph.add_node("intake", _make_intake_node(llm_provider))
@@ -495,6 +570,7 @@ def build_graph(
     graph.add_node("filing_parse", _filing_parse_node)
     graph.add_node("financial_health", _financial_health_node)
     graph.add_node("news_investigation", _make_news_node(news_client))
+    graph.add_node("evidence_critic", _make_critic_node(llm_provider))
 
     graph.add_edge(START, "intake")
     graph.add_conditional_edges(
@@ -514,7 +590,8 @@ def build_graph(
     graph.add_edge("filing_select", "filing_parse")
     graph.add_edge("filing_parse", "financial_health")
     graph.add_edge("financial_health", "news_investigation")
-    graph.add_edge("news_investigation", END)
+    graph.add_edge("news_investigation", "evidence_critic")
+    graph.add_edge("evidence_critic", END)
     return graph.compile()
 
 

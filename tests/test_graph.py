@@ -1,6 +1,6 @@
 """Tests for the AURA LangGraph workflow:
 intake -> charity_lookup -> resolve_identity -> filing_fetch -> filing_select
--> filing_parse -> financial_health -> news_investigation.
+-> filing_parse -> financial_health -> news_investigation -> evidence_critic.
 
 The Claude provider, ProPublica client, and news client are all injected
 fakes - this suite makes no real network or API calls.
@@ -13,12 +13,35 @@ from app.schemas.charity import OrganizationCandidate
 from app.schemas.filing import FilingRecord
 from app.schemas.news import NewsArticle
 
+DEFAULT_CRITIC_PAYLOAD = {
+    "evidence_status": "needs_more_evidence",
+    "confidence": "medium",
+    "evidence_completeness": "partial",
+    "source_quality": "mixed",
+    "freshness_assessment": "moderate",
+    "identity_consistency": "strong",
+    "conflicting_evidence": [],
+    "key_findings": [],
+    "evidence_gaps": ["Some financial metrics could not be calculated from available data."],
+    "reasoning_summary": "Identity is strongly verified but some evidence is incomplete.",
+    "recommended_next_investigation": [],
+}
+
 
 class FakeProvider(LLMProvider):
-    def __init__(self, payload: dict):
+    """Dispatches on the system prompt: the intake agent and the evidence
+    critic share one `llm_provider` slot (as a real AnthropicProvider
+    would), so a fake standing in for both must respond appropriately to
+    each - exactly mirroring how one real Claude client serves both.
+    """
+
+    def __init__(self, payload: dict, critic_payload: dict | None = None):
         self._payload = payload
+        self._critic_payload = critic_payload if critic_payload is not None else DEFAULT_CRITIC_PAYLOAD
 
     def invoke(self, prompt, *, system=None):
+        if system and "Evidence Critic" in system:
+            return LLMResponse(text=json.dumps(self._critic_payload), model="fake-model")
         return LLMResponse(text=json.dumps(self._payload), model="fake-model")
 
     def check_configuration(self):
@@ -145,7 +168,11 @@ def test_full_pipeline_verified_route_with_no_filings_and_no_news():
     # No relevant articles -> news correctly reports no_results, not "clean".
     assert result["news_status"] == "no_results"
     assert result["news_evidence"] == []
-    assert result["status"] == "news_no_results"
+    # Phase 6: the critic still runs and completes even when upstream
+    # evidence is sparse - it reports that fact, it doesn't get skipped.
+    assert result["critic_status"] == "completed"
+    assert result["status"] == "critic_completed"
+    assert result["critic_assessment"]["evidence_status"] == "needs_more_evidence"
 
 
 def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
@@ -184,13 +211,20 @@ def test_full_pipeline_verified_route_with_usable_filing_and_relevant_news():
     # Phase 5: the relevant article is turned into evidence, allegation
     # language preserved as an allegation - never a confirmed fact.
     assert result["news_status"] == "completed"
-    assert result["status"] == "news_completed"
     assert len(result["news_evidence"]) == 1
     ev = result["news_evidence"][0]
     assert ev["match_status"] in ("strong_match", "probable_match")
     assert ev["claim_type"] == "financial_misconduct"
     assert ev["evidence_status"] == "reported_allegation"
     assert result["news_investigation"]["provider"] == "NewsAPI.org"
+
+    # Phase 6: the critic runs last and produces a structured assessment.
+    assert result["critic_status"] == "completed"
+    assert result["status"] == "critic_completed"
+    assessment = result["critic_assessment"]
+    assert assessment["evidence_status"] == "needs_more_evidence"
+    assert assessment["identity_consistency"] == "strong"
+    assert assessment["model"] == "fake-model"
 
 
 def test_news_investigation_failure_is_reported_not_hidden():
@@ -206,9 +240,12 @@ def test_news_investigation_failure_is_reported_not_hidden():
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
     assert result["news_status"] == "failed"
-    assert result["status"] == "news_failed"
     assert result["news_evidence"] == []
     assert result["news_errors"]
+    # The critic still runs (evidence is just incomplete, not absent) and
+    # reports a normal completed assessment over what evidence does exist.
+    assert result["critic_status"] == "completed"
+    assert result["status"] == "critic_completed"
 
 
 def test_full_pipeline_ambiguous_route_skips_filing_and_news():
@@ -228,10 +265,11 @@ def test_full_pipeline_ambiguous_route_skips_filing_and_news():
     assert result["identity_status"] == "ambiguous"
     assert result["selected_organization"] is None
     assert len(result["candidates"]) >= 2
-    # Filing and news retrieval must never run for an unverified identity.
+    # Filing, news, and critic must never run for an unverified identity.
     assert result.get("filing_status") is None
     assert result.get("financial_evidence") is None
     assert result.get("news_status") is None
+    assert result.get("critic_status") is None
 
 
 def test_full_pipeline_not_found_route_skips_filing_and_news():
@@ -247,6 +285,7 @@ def test_full_pipeline_not_found_route_skips_filing_and_news():
     assert result["selected_organization"] is None
     assert result.get("filing_status") is None
     assert result.get("news_status") is None
+    assert result.get("critic_status") is None
 
 
 def test_ein_query_uses_get_organization_not_search():
@@ -272,16 +311,19 @@ def test_state_preserves_user_query_and_reserved_fields_across_pipeline():
     result = graph.invoke({"user_query": "Check American Red Cross in DC"})
 
     assert result["user_query"] == "Check American Red Cross in DC"
-    # Fields reserved for Phase 6+ must never be fabricated by earlier nodes.
+    # Fields reserved for Phase 7+ must never be fabricated by earlier nodes.
     assert result.get("organization") is None
     assert result.get("final_verdict") is None
     assert result.get("evidence") is None
+    assert result.get("confidence") is None
     # Phase 3 legitimately populates `filings` now (previously reserved/unused).
     assert len(result["filings"]) == 1
     # Phase 4 legitimately populates `financial_metrics` now (previously reserved/unused).
     assert len(result["financial_metrics"]["metrics"]) == 8
     # Phase 5 legitimately populates `news_items` now (previously reserved/unused).
     assert len(result["news_items"]) == 1
+    # Phase 6 legitimately populates `critic_assessment` now.
+    assert result["critic_assessment"]["evidence_status"] == "needs_more_evidence"
 
 
 def test_get_graph_is_cached():

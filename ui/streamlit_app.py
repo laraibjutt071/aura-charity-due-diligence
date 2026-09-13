@@ -5,13 +5,15 @@ Phase 2 connected the chat input to the real charity-identification
 LangGraph workflow (intake -> charity_lookup -> resolve_identity). Phase 3
 extended the same live stream to Form 990 filing retrieval (filing_fetch ->
 filing_select -> filing_parse). Phase 4 added deterministic financial ratio
-calculation (financial_health) and a metrics dashboard. Phase 5 adds real
-recent-news investigation (news_investigation): every status shown is the
-actual status the corresponding node reported, never a simulated delay; a
-metric with missing inputs is always shown as "Not calculable," never 0;
-and news coverage always preserves whether the source reported an
-allegation or a confirmed/official finding - never upgraded to a fact,
-and never shown as a final risk judgment.
+calculation (financial_health) and a metrics dashboard. Phase 5 added real
+recent-news investigation (news_investigation). Phase 6 adds a Claude-backed
+Evidence Critic (evidence_critic) that judges whether the assembled
+evidence is sufficient/fresh/consistent enough for a later decision - it
+never recommends donating or not donating, and never produces a risk
+score; every status shown is the actual status the corresponding node
+reported, never a simulated delay. A metric with missing inputs is always
+shown as "Not calculable," never 0; news coverage always preserves whether
+the source reported an allegation or a confirmed/official finding.
 
 Run with:
     streamlit run ui/streamlit_app.py
@@ -28,6 +30,14 @@ from app.agents.graph import get_graph  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from ui.components.activity import render_agent_activity  # noqa: E402
 from ui.components.chat import render_chat_input  # noqa: E402
+from ui.components.critic_card import (  # noqa: E402
+    render_conflicting_evidence,
+    render_critic_card,
+    render_critic_unavailable,
+    render_evidence_gaps,
+    render_key_findings,
+    render_next_investigation,
+)
 from ui.components.empty_state import render_empty_state  # noqa: E402
 from ui.components.errors import render_error_state  # noqa: E402
 from ui.components.evidence_dashboard import render_evidence_dashboard  # noqa: E402
@@ -162,6 +172,16 @@ def _run_investigation(query: str) -> dict:
                     else:
                         errors = partial.get("news_errors", [])
                         st.write(f"✗ {errors[-1] if errors else 'News investigation unavailable.'}")
+
+                elif node_name == "evidence_critic":
+                    st.write("🧠 AURA is reviewing the evidence...")
+                    critic_status = partial.get("critic_status")
+                    if critic_status == "completed":
+                        evidence_status = partial.get("critic_assessment", {}).get("evidence_status")
+                        st.write(f"✓ Evidence assessment complete ({evidence_status.replace('_', ' ')})")
+                    else:
+                        errors = partial.get("critic_errors", [])
+                        st.write(f"✗ {errors[-1] if errors else 'Evidence assessment unavailable.'}")
         except Exception:
             status.update(label="Investigation failed", state="error")
             state["status"] = "graph_error"
@@ -171,7 +191,12 @@ def _run_investigation(query: str) -> dict:
         evidence_status = state.get("financial_evidence_status")
         metrics_status = state.get("financial_metrics_status")
         news_status = state.get("news_status")
-        if final_identity == "verified" and news_status == "completed":
+        critic_status = state.get("critic_status")
+        if final_identity == "verified" and critic_status == "completed":
+            status.update(label="Evidence assessment complete", state="complete")
+        elif final_identity == "verified" and critic_status == "unavailable":
+            status.update(label="Investigation complete - evidence assessment unavailable", state="complete")
+        elif final_identity == "verified" and news_status == "completed":
             status.update(label="Investigation complete - news evidence found", state="complete")
         elif final_identity == "verified" and news_status == "no_results":
             status.update(label="Investigation complete - no relevant news found", state="complete")
@@ -249,7 +274,22 @@ def _render_result(state: dict) -> None:
             else:
                 render_news_unavailable(state.get("news_errors", []))
 
-        if news_status is not None:
+        critic_status = state.get("critic_status")
+        if critic_status is not None:
+            st.markdown("**AURA Evidence Review**")
+            if critic_status == "completed":
+                assessment = state["critic_assessment"]
+                render_critic_card(assessment)
+                render_conflicting_evidence(assessment)
+                render_key_findings(assessment)
+                render_evidence_gaps(assessment)
+                render_next_investigation(assessment)
+            else:
+                render_critic_unavailable(state.get("critic_errors", []))
+
+        if critic_status is not None:
+            active_index = 6
+        elif news_status is not None:
             active_index = 5
         elif state.get("financial_metrics_status") is not None:
             active_index = 4

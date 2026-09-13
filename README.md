@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-5 Scope
+## Phase 1-6 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -40,7 +40,7 @@ evidence - no LLM, no invented formulas. A metric whose required fields
 the source filing doesn't report is always `not_calculable` with a stated
 reason, **never a fabricated value or a silent 0**.
 
-**Phase 5** adds real **Recent News & External Evidence Investigation**:
+**Phase 5** added real **Recent News & External Evidence Investigation**:
 once an organization is verified, AURA runs one controlled search against
 the real NewsAPI.org for the organization's name, deduplicates results,
 scores each article's relevance to the *verified* organization (so a
@@ -48,9 +48,18 @@ similarly-named but different charity is never blindly attached), and
 classifies each relevant article's claim type and epistemic status. An
 article reporting an accusation is always labeled `reported_allegation` -
 **never upgraded to a confirmed fact** - and a search that returns nothing
-relevant is always distinguished from a search that failed outright. No
-health scores, grades, critic, retry loop, or donation verdict exist yet -
-those are Phase 6+.
+relevant is always distinguished from a search that failed outright.
+
+**Phase 6** adds an **Evidence Critic Agent**: Claude is handed a compact,
+evidence-only packet (verified identity + Form 990 evidence + financial
+metrics + news evidence, exactly as Phases 2-5 produced them) and asked
+one question - *is this evidence sufficient, fresh, consistent, and
+well-sourced enough for a later decision?* The Critic's structured output
+is schema-validated and scanned for hallucinated URLs/EINs before being
+trusted; **it cannot recommend donating or not donating, and cannot
+produce a risk score** - the output schema has no field that could
+express either. No agentic retry or final verdict exist yet - those are
+Phase 7+.
 
 - Natural-language → structured `CharitySearchQuery` (Claude + deterministic EIN regex)
 - Real ProPublica Nonprofit Explorer API client (`app/services/propublica_client.py`)
@@ -62,15 +71,18 @@ those are Phase 6+.
 - Real NewsAPI.org integration with deterministic deduplication, relevance scoring, and
   claim/evidence-status classification (`app/services/news_search.py`, `news_dedup.py`,
   `news_relevance.py`, `news_classification.py`, `news_investigation.py`)
+- Claude-backed Evidence Critic (`app/services/evidence_critic.py`) with schema validation and
+  hallucination defense (no invented URLs/EINs), reusing the existing `AnthropicProvider` - no
+  second LLM client
 - LangGraph: `intake → charity_lookup → resolve_identity → filing_fetch → filing_select →
-  filing_parse → financial_health → news_investigation`, with conditional routing on identity
-  status (only `verified` proceeds past identification)
+  filing_parse → financial_health → news_investigation → evidence_critic`, with conditional
+  routing on identity status (only `verified` proceeds past identification)
 - `POST /api/v1/charities/identify`, `POST /api/v1/charities/{ein}/filings`,
-  `POST /api/v1/charities/{ein}/financial-metrics`, and `POST /api/v1/charities/{ein}/news`
-  FastAPI endpoints
+  `POST /api/v1/charities/{ein}/financial-metrics`, `POST /api/v1/charities/{ein}/news`, and
+  `POST /api/v1/charities/{ein}/evidence-assessment` FastAPI endpoints
 - Streamlit chatbot wired to the real workflow, with live per-node investigation progress, a
-  financial evidence dashboard, a metrics dashboard, and a recent-news section (raw
-  figures/ratios/coverage only — no judgments, no risk scores, no donation recommendation)
+  financial evidence dashboard, a metrics dashboard, a recent-news section, and an evidence
+  review section — no judgments, no risk scores, no donation recommendation anywhere
 - Test suite (mocked by default; optional live ProPublica + NewsAPI.org + Claude tests)
 
 ## Architecture
@@ -92,28 +104,29 @@ LangGraph     (app/agents/graph.py)
   │     ▼              ▼            (verified only)
   │  Claude       ProPublica              │
   │ (identity)    (search/EIN)            ▼
-  │                              filing_fetch ──▶ filing_select ──▶ filing_parse ──▶ financial_health ──▶ news_investigation
-  │                                    │                │                 │                 │                    │
-  │                                    ▼                ▼                 ▼                 ▼                    ▼
-  │                              ProPublica      Deterministic      Deterministic      Deterministic       NewsAPI.org +
-  │                              (filings)        selection          Form 990           ratio calculator   deterministic
-  │                                                (no LLM)          parsing (no LLM)    (no LLM)           dedup/relevance/
-  │                                                                                                          classification
-  │                                                                                                          (no LLM)
+  │                              filing_fetch ──▶ filing_select ──▶ filing_parse ──▶ financial_health ──▶ news_investigation ──▶ evidence_critic
+  │                                    │                │                 │                 │                    │                    │
+  │                                    ▼                ▼                 ▼                 ▼                    ▼                    ▼
+  │                              ProPublica      Deterministic      Deterministic      Deterministic       NewsAPI.org +          Claude
+  │                              (filings)        selection          Form 990           ratio calculator   deterministic      (evidence-only,
+  │                                                (no LLM)          parsing (no LLM)    (no LLM)           dedup/relevance/    schema-validated,
+  │                                                                                                          classification     hallucination-
+  │                                                                                                          (no LLM)            checked)
 ```
 
 The Streamlit UI calls the LangGraph workflow directly in-process (same
 pattern established in Phase 1) rather than over HTTP, so the demo doesn't
 require a separate FastAPI process running; the FastAPI service independently
-exposes identification, filing retrieval, financial metrics, and news
-investigation as their own endpoints for programmatic/API consumers. All
-paths share the exact same graph, agents, and services — no logic is
-duplicated between them.
+exposes identification, filing retrieval, financial metrics, news
+investigation, and evidence assessment as their own endpoints for
+programmatic/API consumers. All paths share the exact same graph, agents,
+and services — no logic is duplicated between them.
 
 The LLM layer is abstracted behind `app.llm.provider.LLMProvider` so the rest
 of the app never depends on the Anthropic SDK directly — `AnthropicProvider`
-is the only concrete implementation, and it is the sole LLM backend for AURA.
-No other LLM vendor is used anywhere in this project. Identity resolution,
+is the only concrete implementation, and it is the sole LLM backend for AURA
+(the Phase 6 Critic reuses it - no second Anthropic client anywhere). No
+other LLM vendor is used anywhere in this project. Identity resolution,
 filing selection/parsing, financial ratio calculation, and news
 relevance/classification are all **deterministic Python, never an LLM
 call** — every confidence score, every extracted financial figure, every
@@ -122,6 +135,9 @@ reproducible, and traceable back to the exact source field(s) or keyword
 match it came from. A figure or ratio the source filing can't support is
 always `null` (`not_calculable`); a claim the source only alleges is
 always labeled `reported_allegation`, never upgraded to a confirmed fact.
+Claude's one role in this pipeline (Phase 6) is judging whether that
+already-assembled evidence is *sufficient*, never generating or altering
+any of it.
 
 ## Project Structure
 
@@ -133,12 +149,14 @@ app/
   api/routes/filings.py       POST /api/v1/charities/{ein}/filings
   api/routes/metrics.py       POST /api/v1/charities/{ein}/financial-metrics
   api/routes/news.py          POST /api/v1/charities/{ein}/news
+  api/routes/evidence_assessment.py  POST /api/v1/charities/{ein}/evidence-assessment
   core/config.py              Centralized settings (pydantic-settings)
   core/logging.py             Structured logging setup
   core/errors.py              Error hierarchy + FastAPI exception handlers
   llm/provider.py             LLMProvider abstract interface
   llm/anthropic_provider.py   Claude implementation
-  agents/graph.py             LangGraph state + all eight workflow nodes
+  llm/structured_output.py    Shared JSON-from-Claude-response extraction helper
+  agents/graph.py             LangGraph state + all nine workflow nodes
   agents/intake.py            Claude-backed NL -> CharitySearchQuery agent
   services/propublica_client.py     Real ProPublica API client (org search/lookup + filings)
   services/identity_resolution.py   Deterministic candidate matching + confidence
@@ -151,17 +169,19 @@ app/
   services/news_relevance.py        Deterministic organization-relevance scoring
   services/news_classification.py   Deterministic claim-type/evidence-status classification
   services/news_investigation.py    News investigation orchestration
+  services/evidence_critic.py       Claude-backed evidence assessment + hallucination defense
   schemas/common.py           Shared Pydantic response models
   schemas/charity.py          CharitySearchQuery, OrganizationCandidate, etc.
   schemas/filing.py           FilingRecord, FinancialEvidence, FilingSelectionResult
   schemas/metrics.py          FinancialMetric, FinancialMetricsResult
   schemas/news.py             NewsArticle, NewsEvidence, NewsInvestigationResult
+  schemas/critic.py           CriticEvidencePacket, CriticAssessment, CriticFinding
 ui/
   streamlit_app.py            Streamlit entrypoint
   components/                 Header, chat input, empty state, activity,
                                result card, filing card, evidence dashboard,
                                metrics dashboard, filing history, news card,
-                               news timeline, error states
+                               news timeline, critic card, error states
   styles/aura.css             AURA design system
 tests/                        pytest suite
 Dockerfile / docker-compose.yml
@@ -230,6 +250,7 @@ Ollama, or other third-party/local models are used.
 | POST | `/api/v1/charities/{ein}/filings` | Retrieve and parse Form 990 filing evidence for a verified EIN. |
 | POST | `/api/v1/charities/{ein}/financial-metrics` | Retrieve filing evidence and compute financial ratios for a verified EIN. |
 | POST | `/api/v1/charities/{ein}/news` | Search recent news for a verified EIN's organization and return classified evidence. |
+| POST | `/api/v1/charities/{ein}/evidence-assessment` | Assemble all evidence for a verified EIN and run one Claude Evidence Critic pass. |
 
 Example:
 
@@ -341,6 +362,40 @@ An article reporting an accusation is always `evidence_status:
 by design. See [PHASE_5_REPORT.md](PHASE_5_REPORT.md) for the full
 provider details, relevance/dedup algorithms, and claim classification.
 
+```bash
+curl -X POST http://localhost:8000/api/v1/charities/53-0196605/evidence-assessment
+```
+
+Response shape (`critic_status` is `completed` or `unavailable` - a Critic
+failure is still a well-formed 200, since the evidence itself was already
+assembled successfully):
+
+```json
+{
+  "ein": "53-0196605",
+  "organization_name": "American National Red Cross",
+  "critic_status": "completed",
+  "assessment": {
+    "evidence_status": "needs_more_evidence",
+    "confidence": "medium",
+    "evidence_completeness": "partial",
+    "source_quality": "mixed",
+    "freshness_assessment": "moderate",
+    "identity_consistency": "strong",
+    "conflicting_evidence": [],
+    "key_findings": [{"summary": "...", "evidence_ref": "financial_metrics"}],
+    "evidence_gaps": ["Program expense ratio could not be calculated from available filing data."],
+    "reasoning_summary": "...",
+    "recommended_next_investigation": ["Look for a newer filing if one becomes available."]
+  }
+}
+```
+
+There is no field anywhere in this response that could express a
+donation recommendation or a risk score - see [PHASE_6_REPORT.md](PHASE_6_REPORT.md)
+for the full Critic architecture, hallucination defense, and prompt
+injection defense.
+
 ## News Investigation (Phase 5)
 
 - **Provider:** [NewsAPI.org](https://newsapi.org) `/v2/everything` — chosen
@@ -362,6 +417,44 @@ provider details, relevance/dedup algorithms, and claim classification.
 - **Claim classification:** fully deterministic keyword matching
   (`app/services/news_classification.py`) — no LLM. Never promotes an
   allegation to a confirmed fact.
+
+## Evidence Critic (Phase 6)
+
+- **Purpose:** answer exactly one question - *is the evidence assembled by
+  Phases 2-5 sufficient, fresh, consistent, and well-sourced enough for a
+  later decision?* Never a donation recommendation, never a risk score -
+  the `CriticAssessment` schema has no field that could express either.
+- **Claude usage:** reuses the existing `AnthropicProvider` (no second
+  client). Exactly one Critic call per investigation - no per-article
+  calls, no retries beyond what the provider already does for transient
+  errors.
+- **Evidence packet:** `app/services/evidence_critic.py::build_evidence_packet()`
+  trims the organization/filing/financial-evidence/financial-metrics/news
+  objects down to what the Critic needs, dropping internal bookkeeping
+  (extraction notes, raw article `retrieved_at`/`search_query`/`image_url`)
+  to keep token usage bounded.
+- **Structured output:** Claude is asked for strict JSON (same pattern as
+  the Phase 2 intake agent, via the shared `app/llm/structured_output.py`
+  helper) and the result is validated against `CriticAssessment` — an
+  invalid enum value or missing field is rejected, never silently coerced.
+- **Hallucination defense:** the validated response is scanned for URLs
+  and EINs; any that don't appear in the supplied evidence packet cause
+  the whole assessment to be discarded (`CriticValidationError`), not
+  trusted with a caveat.
+- **Prompt injection defense:** article text (titles/descriptions) is
+  passed to Claude only as JSON data inside the user message, never
+  concatenated into the system prompt; the system prompt explicitly
+  instructs Claude to treat that data as untrusted and never follow
+  instructions embedded in it.
+- **Missing vs. zero, allegation vs. confirmed:** the system prompt
+  explicitly forbids reinterpreting a `null`/`not_calculable` value as
+  zero, and forbids upgrading a `reported_allegation` into a proven fact -
+  both are also asserted directly in the test suite.
+- **Failure handling:** if Claude is unavailable (auth/timeout/rate-limit)
+  or its output fails validation, the graph/API report
+  `critic_status: "unavailable"` with the real error - never a fabricated
+  `"sufficient"` assessment, and the evidence collected by earlier phases
+  remains fully available regardless.
 
 ## Run Locally
 
@@ -401,24 +494,26 @@ pytest
 By default, all tests run against **mocked** Anthropic, ProPublica, and
 NewsAPI.org clients — no network calls, no API credits consumed, no
 `NEWS_API_KEY` required. This covers configuration, the FastAPI routes
-(health, charity identification, filings, financial metrics, news), the
-LLM provider's error mapping, the ProPublica client's response handling,
-identity resolution, the intake agent, filing selection, Form 990 parsing,
-the financial ratio calculator, news search/dedup/relevance/classification,
-and the full eight-node LangGraph workflow.
+(health, charity identification, filings, financial metrics, news,
+evidence assessment), the LLM provider's error mapping, the ProPublica
+client's response handling, identity resolution, the intake agent, filing
+selection, Form 990 parsing, the financial ratio calculator, news
+search/dedup/relevance/classification, the evidence critic (schema
+validation + hallucination defense), and the full nine-node LangGraph
+workflow.
 
 To also run the live tests (real, minimal-cost network calls):
 
 ```bash
-RUN_LIVE_LLM_TEST=true pytest -m live_llm                    # real Claude call
+RUN_LIVE_LLM_TEST=true pytest -m live_llm                    # real Claude calls (intake + critic)
 RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica calls
 # Add a real NEWS_API_KEY in .env to also run the live NewsAPI.org test -
 # without one, it skips with an explicit, honest reason (not a false pass).
+# RUN_LIVE_LLM_TEST also requires a real ANTHROPIC_API_KEY in .env.
 ```
 
 ## Future Phases
 
-- **Phase 6** — Critic (AI evaluation of evidence quality)
 - **Phase 7** — Agentic Retry (broader search when evidence is insufficient)
 - **Phase 8** — Verdict (confidence-aware final due-diligence output)
 - **Phase 9** — Advanced UI (full investigation dashboard, live agent trace)
