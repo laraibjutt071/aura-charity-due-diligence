@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.routes.charities import router as charities_router
 from app.api.routes.health import router as health_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
@@ -33,10 +34,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AURA API",
-    description="AURA - Charity Due Diligence Agent. Phase 1: foundation & Anthropic Claude setup.",
-    version="0.1.0",
+    description="AURA - Charity Due Diligence Agent. Phase 2: charity identification & verification.",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
 register_exception_handlers(app)
 app.include_router(health_router)
+app.include_router(charities_router)

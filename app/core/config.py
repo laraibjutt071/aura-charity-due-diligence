@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development", alias="APP_ENV")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
+    # --- ProPublica Nonprofit Explorer (Phase 2) ---
+    # Public API, no key required. Timeout only, kept configurable.
+    propublica_timeout: float = Field(default=10.0, alias="PROPUBLICA_TIMEOUT", gt=0)
+
     @field_validator("anthropic_api_key")
     @classmethod
     def validate_api_key_not_empty(cls, value: SecretStr) -> SecretStr:

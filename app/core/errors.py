@@ -73,6 +73,48 @@ class GraphExecutionError(AuraError):
     user_message = "The AURA agent workflow failed to execute."
 
 
+class IntakeValidationError(AuraError):
+    """Raised when a user's charity request fails structured validation."""
+
+    status_code = 400
+    user_message = "Please provide a valid charity name or EIN."
+
+
+class IntakeParsingError(AuraError):
+    """Raised when Claude's structured extraction of the user's request fails."""
+
+    status_code = 502
+    user_message = "AURA could not understand that request. Please rephrase it."
+
+
+class CharityLookupError(AuraError):
+    """Base class for errors talking to the nonprofit registry (ProPublica)."""
+
+    status_code = 502
+    user_message = "The nonprofit registry returned an error."
+
+
+class CharityLookupTimeoutError(CharityLookupError):
+    """Raised when the ProPublica API does not respond in time."""
+
+    status_code = 504
+    user_message = "Charity registry is temporarily unavailable. Please try again."
+
+
+class CharityLookupConnectionError(CharityLookupError):
+    """Raised when the ProPublica API cannot be reached."""
+
+    status_code = 502
+    user_message = "Charity registry is temporarily unavailable. Please try again."
+
+
+class CharityLookupResponseError(CharityLookupError):
+    """Raised when the ProPublica API returns a malformed/unexpected response."""
+
+    status_code = 502
+    user_message = "Charity registry returned an unexpected response. Please try again."
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach centralized exception handlers to the FastAPI app."""
 

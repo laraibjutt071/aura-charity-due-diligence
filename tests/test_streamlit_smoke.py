@@ -1,14 +1,35 @@
-"""Basic smoke test that the Streamlit UI module imports without errors."""
+"""Smoke tests that the Streamlit UI actually imports and wires up cleanly."""
 import ast
+import importlib
+import sys
 from pathlib import Path
 
+import pytest
 
-def test_streamlit_app_source_is_valid_python():
-    source = (Path(__file__).resolve().parent.parent / "ui" / "streamlit_app.py").read_text()
-    ast.parse(source)
+from app.core.config import get_settings
 
 
 def test_ui_components_source_is_valid_python():
     components_dir = Path(__file__).resolve().parent.parent / "ui" / "components"
     for py_file in components_dir.glob("*.py"):
         ast.parse(py_file.read_text())
+
+
+@pytest.fixture
+def anthropic_key_set(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_streamlit_app_imports_without_error(anthropic_key_set):
+    # A real import (not just ast.parse) - catches missing imports, bad
+    # module-level calls, and broken component wiring. Streamlit itself
+    # tolerates running outside a ScriptRunContext (bare mode).
+    sys.modules.pop("ui.streamlit_app", None)
+    module = importlib.import_module("ui.streamlit_app")
+
+    assert hasattr(module, "main")
+    assert hasattr(module, "_run_investigation")
+    assert hasattr(module, "_render_result")
