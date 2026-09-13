@@ -6,22 +6,36 @@ wording, per the project's core trust principle: "no results" is never
 displayed as "no controversy," and a failed search is never displayed as
 a clean result.
 """
+from typing import Optional
+
 import streamlit as st
 
 from ui.components.news_card import render_news_card
 
 
-def render_news_evidence_list(evidence: list[dict]) -> None:
-    """A simple reverse-chronological list of relevant coverage."""
+def render_news_evidence_list(evidence: list[dict], evidence_catalog: Optional[list[dict]] = None) -> None:
+    """A simple reverse-chronological list of relevant coverage.
+
+    `evidence_catalog` (Phase 8's `state["evidence_catalog"]`) is used only
+    to look up each article's existing `NEWS-00N` evidence_id by matching
+    its real URL - never to invent a new ID.
+    """
     if not evidence:
         return
+
+    url_to_evidence_id = {
+        e["source_url"]: e["evidence_id"]
+        for e in (evidence_catalog or [])
+        if e.get("evidence_type") == "news" and e.get("source_url")
+    }
 
     sorted_evidence = sorted(
         evidence, key=lambda e: e["article"].get("published_at") or "", reverse=True
     )
     st.markdown("**Recent Coverage**")
     for item in sorted_evidence:
-        render_news_card(item)
+        article_url = item.get("article", {}).get("url")
+        render_news_card(item, evidence_id=url_to_evidence_id.get(article_url))
 
 
 def render_news_no_results() -> None:

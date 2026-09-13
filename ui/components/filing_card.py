@@ -9,6 +9,8 @@ from typing import Optional
 
 import streamlit as st
 
+from ui.components.evidence_badge import evidence_badge_html
+
 FRESHNESS_LABEL = {
     "recent": "Recent",
     "aging": "Aging",
@@ -28,7 +30,9 @@ def _row(label: str, value: Optional[str]) -> str:
     )
 
 
-def render_filing_card(organization_name: Optional[str], filing: dict, selection_reason: str) -> None:
+def render_filing_card(
+    organization_name: Optional[str], filing: dict, selection_reason: str, evidence_id: Optional[str] = None
+) -> None:
     freshness = FRESHNESS_LABEL.get(filing.get("freshness_status"), "Unknown")
     doc_link = (
         f'<div class="aura-chat-hint">'
@@ -37,13 +41,17 @@ def render_filing_card(organization_name: Optional[str], filing: dict, selection
         if filing.get("document_url")
         else ""
     )
+    badge_html = evidence_badge_html(evidence_id)
 
     st.markdown(
         f"""
         <div class="aura-card">
-            <div style="color:var(--aura-success);font-size:0.78rem;font-weight:700;
-                        letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                ✓ Form 990 Evidence
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="color:var(--aura-success);font-size:0.78rem;font-weight:700;
+                            letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
+                    ✓ Form 990 Evidence
+                </div>
+                {badge_html}
             </div>
             <div style="font-size:1.3rem;font-weight:700;margin-bottom:14px;">
                 {organization_name or "Unknown Organization"}

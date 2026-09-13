@@ -162,6 +162,62 @@ def render_evidence_sources(verdict: dict) -> None:
     )
 
 
+_ROLE_LABEL = {
+    "key_reasons": "Key Reason",
+    "positive_indicators": "Positive Indicator",
+    "concerns": "Concern",
+}
+
+
+def render_verdict_explanation(verdict: dict, catalog_by_id: dict) -> None:
+    """Render an explicit Evidence -> Finding -> Assessment chain.
+
+    Reuses the exact same validated `key_reasons`/`positive_indicators`/
+    `concerns` text and `evidence_refs` the verdict card already shows -
+    this is a different, more explicit framing of the same data, never a
+    second layer of reasoning invented in the UI.
+    """
+    rows = []
+    for field, role in _ROLE_LABEL.items():
+        for item in verdict.get(field, []):
+            rows.append((role, item.get("text", ""), item.get("evidence_refs", [])))
+
+    if not rows:
+        st.markdown(
+            '<div class="aura-chat-hint">No individually evidence-linked reasons were recorded for '
+            "this assessment.</div>",
+            unsafe_allow_html=True,
+        )
+        return
+
+    st.markdown("**Why AURA Reached This Assessment**")
+    for role, text, refs in rows:
+        evidence_chip = ""
+        if refs:
+            chips = "".join(
+                f'<span class="aura-evidence-badge" style="margin-right:6px;">{r}</span>' for r in refs
+            )
+            titles = ", ".join(catalog_by_id.get(r, {}).get("title", r) for r in refs)
+            evidence_chip = f'<div style="margin-bottom:6px;">{chips}<span class="aura-chat-hint">{titles}</span></div>'
+        else:
+            evidence_chip = '<div class="aura-chat-hint" style="margin-bottom:6px;">No specific evidence reference cited.</div>'
+
+        st.markdown(
+            f"""
+            <div class="aura-card" style="padding:14px;margin-top:8px;">
+                {evidence_chip}
+                <div style="color:var(--aura-text-muted);font-size:0.75rem;">↓</div>
+                <div style="color:var(--aura-text-primary);font-size:0.92rem;margin:4px 0;">{text}</div>
+                <div style="color:var(--aura-text-muted);font-size:0.75rem;">↓</div>
+                <span class="aura-badge" style="background:rgba(124,157,255,0.15);color:var(--aura-accent);">
+                    {role} considered in the assessment
+                </span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
 def render_final_assessment_unavailable(errors: list[str]) -> None:
     detail = errors[-1] if errors else "The final assessment could not be completed."
     st.markdown(

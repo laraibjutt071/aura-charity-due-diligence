@@ -10,6 +10,8 @@ from typing import Optional
 
 import streamlit as st
 
+from ui.components.evidence_badge import evidence_badge_html
+
 _METRIC_ORDER = [
     "revenue_expense_ratio",
     "net_surplus_deficit",
@@ -32,7 +34,7 @@ def _format_value(value: Optional[float], unit: str) -> str:
     return f"{value:.2f}"
 
 
-def _tile(metric: dict) -> str:
+def _tile(metric: dict, evidence_id: Optional[str]) -> str:
     is_calculated = metric["calculation_status"] == "calculated"
     display = _format_value(metric.get("value"), metric["unit"])
     muted = "" if is_calculated else "opacity:0.55;"
@@ -41,11 +43,15 @@ def _tile(metric: dict) -> str:
         if not is_calculated and metric.get("calculation_reason")
         else ""
     )
+    badge_html = evidence_badge_html(evidence_id)
     return f"""
         <div class="aura-card" style="padding:16px;margin-top:0;{muted}">
-            <div style="color:var(--aura-text-muted);font-size:0.75rem;
-                        text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">
-                {metric["label"]}
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+                <div style="color:var(--aura-text-muted);font-size:0.75rem;
+                            text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">
+                    {metric["label"]}
+                </div>
+                {badge_html}
             </div>
             <div style="color:var(--aura-text-primary);font-size:1.2rem;font-weight:700;">
                 {display}
@@ -56,13 +62,18 @@ def _tile(metric: dict) -> str:
     """
 
 
-def render_metrics_dashboard(metrics_result: dict) -> None:
+def render_metrics_dashboard(metrics_result: dict, evidence_id: Optional[str] = None) -> None:
     st.markdown("**Financial Metrics** *(deterministically calculated from the evidence above - not a rating)*")
+    st.markdown(
+        '<div class="aura-chat-hint">"Not calculable" means the source filing does not report the '
+        "fields this metric needs - it is neither a good nor a bad signal on its own.</div>",
+        unsafe_allow_html=True,
+    )
 
     metrics_by_key = {m["metric"]: m for m in metrics_result.get("metrics", [])}
     ordered = [metrics_by_key[k] for k in _METRIC_ORDER if k in metrics_by_key]
 
-    tiles_html = "".join(_tile(m) for m in ordered)
+    tiles_html = "".join(_tile(m, evidence_id) for m in ordered)
     st.markdown(
         f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">{tiles_html}</div>',
         unsafe_allow_html=True,

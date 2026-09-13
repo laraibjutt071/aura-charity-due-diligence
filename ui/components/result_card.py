@@ -8,6 +8,8 @@ from typing import Optional
 
 import streamlit as st
 
+from ui.components.evidence_badge import evidence_badge_html
+
 CONFIDENCE_COLOR = {"HIGH": "var(--aura-success)", "MEDIUM": "var(--aura-warning)", "LOW": "var(--aura-danger)"}
 
 
@@ -22,18 +24,24 @@ def _field_row(label: str, value: Optional[str]) -> str:
     )
 
 
-def render_verified_card(organization: dict, reasons: list[str], confidence: str) -> None:
+def render_verified_card(
+    organization: dict, reasons: list[str], confidence: str, evidence_id: Optional[str] = None
+) -> None:
     location = ", ".join(part for part in [organization.get("city"), organization.get("state")] if part)
     color = CONFIDENCE_COLOR.get(confidence, "var(--aura-text-secondary)")
+    badge_html = evidence_badge_html(evidence_id)
 
     reasons_html = "".join(f"<li>{r}</li>" for r in reasons) or "<li>Matched in the nonprofit registry</li>"
 
     st.markdown(
         f"""
         <div class="aura-card">
-            <div style="color:var(--aura-success);font-size:0.78rem;font-weight:700;
-                        letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                ✓ Verified Organization
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="color:var(--aura-success);font-size:0.78rem;font-weight:700;
+                            letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
+                    ✓ Verified Organization
+                </div>
+                {badge_html}
             </div>
             <div style="font-size:1.4rem;font-weight:700;margin-bottom:14px;">{organization.get("name", "Unknown")}</div>
             {_field_row("EIN", organization.get("ein"))}

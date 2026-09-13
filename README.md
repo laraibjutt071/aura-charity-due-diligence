@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-8 Scope
+## Phase 1-9 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -98,6 +98,25 @@ a stronger conclusion. **There is still no numeric risk/trust/safety
 score, no donation amount, and no "you should/shouldn't donate"
 instruction anywhere** - the schema has no field that could express one.
 
+**Phase 9** adds the **Investigation Dashboard**: a production-style
+Streamlit UI over the exact same Phase 1-8 backend - no new graph node,
+no second Claude call, no business logic duplicated into the UI layer.
+A proper "charity name/EIN + Start Investigation" form replaces the
+earlier chat box; a real-time **Investigation Status** panel shows all
+seven pipeline stages' actual state (`pending` / `completed` / `needs
+investigation` / `unavailable`, computed by a pure function directly
+from LangGraph state - never a fabricated percentage or a simulated
+delay); results render across eight tabs instead of one long scroll; a
+dedicated **Evidence Catalog** tab makes Phase 8's evidence references
+independently browsable; and the verdict card gains an explicit
+"why AURA reached this assessment" **Evidence → Finding → Assessment**
+chain. The single most safety-critical property of this phase: **a
+Streamlit rerun (tab switch, expander toggle, any widget interaction)
+never re-invokes the graph and therefore never re-runs the Phase 8 final
+assessment** - only an explicit "Start Investigation" click does. This is
+proven end-to-end (not just unit-tested) with `streamlit.testing.v1.AppTest`
+driving the real dashboard script against a call-counting fake graph.
+
 - Natural-language → structured `CharitySearchQuery` (Claude + deterministic EIN regex)
 - Real ProPublica Nonprofit Explorer API client (`app/services/propublica_client.py`)
 - Deterministic, explainable identity resolution (EIN match → name/state similarity → confidence)
@@ -124,11 +143,13 @@ instruction anywhere** - the schema has no field that could express one.
   `POST /api/v1/charities/{ein}/financial-metrics`, `POST /api/v1/charities/{ein}/news`,
   `POST /api/v1/charities/{ein}/evidence-assessment`, `POST /api/v1/charities/{ein}/investigate`,
   and `POST /api/v1/charities/{ein}/final-assessment` FastAPI endpoints
-- Streamlit chatbot wired to the real workflow, with live per-node investigation progress
-  (including the self-correction loop's actions/outcome and the final assessment), a financial
-  evidence dashboard, a metrics dashboard, a recent-news section, an evidence review section, and
-  a final verdict card — no judgments beyond the documented verdict categories, no numeric risk
-  scores, no donation recommendation anywhere
+- Streamlit **investigation dashboard** (Phase 9): a "charity name/EIN + Start Investigation" form
+  replaces the earlier chat box, a real-time Investigation Status panel shows all seven pipeline
+  stages' actual state, and results render across eight tabs (Identity, Filing Intelligence,
+  Financial Analysis, News, Evidence Critic, Investigation Timeline, Evidence Catalog, Final
+  Verdict) — no judgments beyond the documented verdict categories, no numeric risk scores, no
+  donation recommendation anywhere, and a Streamlit rerun (tab switch, expander toggle) never
+  re-invokes the graph or re-runs the Phase 8 final assessment
 - Test suite (mocked by default; optional live ProPublica + NewsAPI.org + Claude tests)
 
 ## Architecture
@@ -258,11 +279,12 @@ app/
   api/routes/investigate.py   POST /{ein}/investigate endpoint (EIN-based, mirrors evidence_assessment.py)
   api/routes/final_assessment.py  POST /{ein}/final-assessment endpoint
 ui/
-  streamlit_app.py            Streamlit entrypoint
-  components/                 Header, chat input, empty state, activity,
-                               result card, filing card, evidence dashboard,
-                               metrics dashboard, filing history, news card,
-                               news timeline, critic card, investigation card, verdict card,
+  streamlit_app.py            Streamlit dashboard entrypoint (Phase 9)
+  components/                 Header, investigation form, empty state,
+                               investigation status panel, result card, filing card,
+                               evidence dashboard, metrics dashboard, filing history,
+                               news card, news timeline, critic card, investigation card,
+                               verdict card, evidence catalog panel, evidence badge,
                                error states
   styles/aura.css             AURA design system
 tests/                        pytest suite
@@ -685,6 +707,103 @@ injection defense.
   questions, and investigated sources - always framed as "based on the
   evidence AURA reviewed," never as a guarantee or a donation instruction.
 
+## Investigation Dashboard (Phase 9)
+
+Turns the Phase 1-8 backend into a polished, explainable, B2B-style
+due-diligence product - **without changing the backend at all**. Every
+file touched in Phase 9 lives under `ui/` or `tests/`; `app/` (the graph,
+services, schemas, and every API route) is untouched, confirmed by `git
+status` before commit.
+
+```
+User
+  │
+  ▼
+AURA Dashboard (ui/streamlit_app.py)
+  │  - "Charity name/EIN" + Start Investigation form
+  │  - invokes the graph ONLY on that explicit click
+  ▼
+LangGraph (in-process, unchanged since Phase 1 - not over HTTP)
+  │
+  ▼
+┌───────────────────────────────────┐
+│ Charity Identification            │
+│ Filing Intelligence                │
+│ Financial Metrics (deterministic)  │
+│ News Investigation                 │
+│ Evidence Critic (Claude)           │
+│ Agentic Investigation Loop         │
+│ Final Assessment (Claude)          │
+└───────────────────────────────────┘
+  │
+  ▼
+Evidence Catalog (deterministic evidence_id references)
+  │
+  ▼
+Explainable Verdict  ──▶  st.session_state["investigation_result"]
+                                      │
+                                      ▼ (every later rerun renders this - never re-runs the graph)
+                              Tabbed Dashboard
+```
+
+- **Architecture decision:** the dashboard keeps the exact same
+  in-process pattern established in Phase 1 - `ui/streamlit_app.py`
+  calls `app.agents.graph.get_graph()` and streams it directly, rather
+  than calling the FastAPI endpoints over HTTP. This was the smallest
+  safe change: FastAPI's routes (`/investigate`, `/final-assessment`, ...)
+  remain fully independent and unmodified for programmatic/API
+  consumers, while the UI needs no new integration layer.
+- **Entry point:** `ui/components/investigation_form.py` replaces the
+  earlier `st.chat_input` chat box with a "charity name/EIN + Start
+  Investigation" form. It returns a query string **only** on the exact
+  rerun the button was clicked - every other rerun returns `None`.
+- **Investigation Status panel:** `ui/components/investigation_status.py`
+  exposes a pure, no-Streamlit, no-I/O function -
+  `compute_stage_statuses(state)` - that maps real LangGraph state onto
+  seven named stages (Identity, Filing Intelligence, Financial Analysis,
+  News Investigation, Evidence Critic, Investigation Loop, Final
+  Assessment), each one of `pending` / `completed` / `needs
+  investigation` / `unavailable`. A stage is `completed` only when its
+  real status field says so; stages the pipeline never reached (e.g.
+  everything after an ambiguous identity) stay `pending`, never a false
+  "done." 24 dedicated unit tests cover every stage/status combination.
+- **Tabbed results:** identity, filing, financial, news, evidence critic,
+  investigation timeline, evidence catalog, and final verdict each get
+  their own tab (`st.tabs`) instead of one long scroll - addressing the
+  "not a chatbot demo" / "no information overload" requirements directly.
+- **Evidence Catalog tab:** `ui/components/evidence_catalog_panel.py`
+  renders `state["evidence_catalog"]` grouped by type (organization,
+  filing, financial, news, evidence assessment, investigation actions) -
+  every entry is exactly what Phase 8's `evidence_catalog.py` generated,
+  never re-derived or re-labeled by the UI.
+- **Evidence-ID badges:** `ui/components/evidence_badge.py` is a tiny
+  shared chip renderer now wired into the organization card
+  (`ORG-001`), the filing card (`FILING-001`), the metrics dashboard
+  (`FIN-001`), and each news card (`NEWS-00N`, matched by the article's
+  real URL against the catalog) - so every major displayed fact is
+  visibly traceable to its evidence reference, never a bare number with
+  no provenance.
+- **Verdict explanation chain:** `ui/components/verdict_card.py::render_verdict_explanation()`
+  reframes the exact same validated `key_reasons`/`positive_indicators`/
+  `concerns` the verdict card already shows as an explicit
+  Evidence → Finding → Assessment chain - a different presentation of the
+  same validated data, never a second reasoning layer invented in the UI.
+- **Refresh safety (the most important guarantee in this phase):** the
+  graph is invoked from exactly one place -
+  `ui/streamlit_app.py::main()`'s `if query: ...` block - and `query` is
+  non-`None` only on the rerun `render_investigation_form()`'s button was
+  clicked. Every other rerun renders `st.session_state["investigation_result"]`
+  as-is. This is proven with `streamlit.testing.v1.AppTest`
+  (`tests/test_streamlit_refresh_safety.py`): one explicit investigation
+  produces exactly one `graph.stream()` call; five subsequent bare
+  reruns produce **zero** additional calls, and the persisted result is
+  byte-for-byte the same object throughout.
+- **No fabricated data, no fake progress:** every panel either shows a
+  real value or one of "Not available" / "Not calculable" / "No results
+  found" / "Investigation unavailable" / "Insufficient evidence" -
+  `time.sleep()` and fabricated percentages appear nowhere in this
+  project.
+
 ## Run Locally
 
 ```bash
@@ -724,12 +843,23 @@ By default, all tests run against **mocked** Anthropic, ProPublica, and
 NewsAPI.org clients — no network calls, no API credits consumed, no
 `NEWS_API_KEY` required. This covers configuration, the FastAPI routes
 (health, charity identification, filings, financial metrics, news,
-evidence assessment), the LLM provider's error mapping, the ProPublica
-client's response handling, identity resolution, the intake agent, filing
-selection, Form 990 parsing, the financial ratio calculator, news
-search/dedup/relevance/classification, the evidence critic (schema
-validation + hallucination defense), and the full nine-node LangGraph
-workflow.
+evidence assessment, investigation, final assessment), the LLM
+provider's error mapping, the ProPublica client's response handling,
+identity resolution, the intake agent, filing selection, Form 990
+parsing, the financial ratio calculator, news search/dedup/relevance/
+classification, the evidence critic (schema validation + hallucination
+defense), the Phase 7 investigation loop, the Phase 8 final assessment
+(schema + evidence-reference validation), and the full twelve-node
+LangGraph workflow.
+
+Phase 9's dashboard tests use `streamlit.testing.v1.AppTest` to drive the
+**real** `ui/streamlit_app.py` script end-to-end (real widget
+interactions, real reruns, real session state) against the real compiled
+graph with only its LLM/ProPublica/NewsAPI.org clients faked - not just
+unit tests of extracted helpers. `tests/test_streamlit_refresh_safety.py`
+in particular proves, with a call-counting fake graph, that one explicit
+"Start Investigation" click produces exactly one `graph.stream()` call
+and that five subsequent bare reruns produce zero additional calls.
 
 To also run the live tests (real, minimal-cost network calls):
 
@@ -742,8 +872,6 @@ RUN_LIVE_INTEGRATION_TESTS=true pytest -m live_integration   # real ProPublica c
 ```
 
 ## Future Phases
-
-- **Phase 9** — Advanced UI (full investigation dashboard, live agent trace)
 - **Phase 10** — LangSmith (tracing/observability)
 - **Phase 11** — MCP (Model Context Protocol tool integrations)
 - **Phase 12** — Production hardening (rate limiting, auth, deployment)

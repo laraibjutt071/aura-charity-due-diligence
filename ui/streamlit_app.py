@@ -1,28 +1,37 @@
-"""AURA Streamlit frontend.
+"""AURA Streamlit frontend - the Phase 9 investigation dashboard.
 
-Phase 1 established branding, layout, and the chat/activity UI shell.
-Phase 2 connected the chat input to the real charity-identification
-LangGraph workflow (intake -> charity_lookup -> resolve_identity). Phase 3
-extended the same live stream to Form 990 filing retrieval (filing_fetch ->
-filing_select -> filing_parse). Phase 4 added deterministic financial ratio
-calculation (financial_health) and a metrics dashboard. Phase 5 added real
-recent-news investigation (news_investigation). Phase 6 adds a Claude-backed
-Evidence Critic (evidence_critic) that judges whether the assembled
-evidence is sufficient/fresh/consistent enough for a later decision - it
-never recommends donating or not donating, and never produces a risk
-score; every status shown is the actual status the corresponding node
-reported, never a simulated delay. A metric with missing inputs is always
-shown as "Not calculable," never 0; news coverage always preserves whether
-the source reported an allegation or a confirmed/official finding.
-Phase 7 streams the bounded self-correction loop
-(retry_decision/investigation_action) as it actually runs. Phase 8 adds
-the final, explainable verdict (final_assessment) - one of Favorable /
-Caution / Significant Concerns / Insufficient Evidence, with source-linked
-reasons, limitations, and unresolved questions - never a "safe to
-donate"/"do not donate" instruction and never a numeric risk/trust score.
+Phases 1-8 built the underlying agentic pipeline (intake -> charity_lookup
+-> resolve_identity -> filing_fetch -> filing_select -> filing_parse ->
+financial_health -> news_investigation -> evidence_critic -> retry_decision
+-> [investigation_action -> evidence_critic]* -> final_assessment). Phase 9
+does not add or change any of that pipeline logic - it turns the existing
+state into a polished, explainable, B2B-style due-diligence dashboard:
 
-Run with:
-    streamlit run ui/streamlit_app.py
+  - A proper "Charity name/EIN + Start Investigation" entry form
+    (ui/components/investigation_form.py) replaces the Phase 1 chat box.
+  - A real-time "Investigation Status" panel
+    (ui/components/investigation_status.py) shows all seven pipeline
+    stages' ACTUAL terminal status (pending/completed/needs investigation/
+    unavailable) - never a fabricated percentage.
+  - Results are organized into tabs (Identity, Filing, Financial, News,
+    Evidence Critic, Investigation Timeline, Evidence Catalog, Final
+    Verdict) instead of one long scroll.
+  - A dedicated Evidence Catalog tab (ui/components/evidence_catalog_panel.py)
+    makes Phase 8's `evidence_catalog` independently inspectable.
+  - The verdict card gains an explicit "why AURA reached this assessment"
+    Evidence -> Finding -> Assessment explanation
+    (ui/components/verdict_card.py::render_verdict_explanation).
+
+CRITICAL invariant carried over unchanged from every prior phase: the
+LangGraph workflow (and therefore the Phase 8 final_assessment Claude
+call) is invoked ONLY when the user explicitly clicks "Start
+Investigation" (i.e. only on the exact Streamlit rerun where
+`render_investigation_form()` returns a non-None query). Every other
+rerun of this script - an expander toggle, a tab switch, a page
+refresh within the same session - renders `st.session_state
+["investigation_result"]` as-is and never re-invokes the graph. This is
+verified directly by tests/test_streamlit_refresh_safety.py using
+streamlit.testing.v1.AppTest against a call-counting fake graph.
 """
 import sys
 from pathlib import Path
@@ -34,8 +43,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.agents.graph import get_graph  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
-from ui.components.activity import render_agent_activity  # noqa: E402
-from ui.components.chat import render_chat_input  # noqa: E402
 from ui.components.critic_card import (  # noqa: E402
     render_conflicting_evidence,
     render_critic_card,
@@ -46,6 +53,7 @@ from ui.components.critic_card import (  # noqa: E402
 )
 from ui.components.empty_state import render_empty_state  # noqa: E402
 from ui.components.errors import render_error_state  # noqa: E402
+from ui.components.evidence_catalog_panel import render_evidence_catalog  # noqa: E402
 from ui.components.evidence_dashboard import render_evidence_dashboard  # noqa: E402
 from ui.components.filing_card import render_filing_card  # noqa: E402
 from ui.components.filing_history import render_filing_history  # noqa: E402
@@ -54,17 +62,9 @@ from ui.components.investigation_card import (  # noqa: E402
     render_investigation_history,
     render_investigation_summary,
 )
+from ui.components.investigation_form import render_investigation_form  # noqa: E402
+from ui.components.investigation_status import render_investigation_status  # noqa: E402
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
-from ui.components.verdict_card import (  # noqa: E402
-    render_concerns,
-    render_evidence_sources,
-    render_final_assessment_unavailable,
-    render_key_reasons,
-    render_limitations,
-    render_positive_indicators,
-    render_unresolved_questions,
-    render_verdict_card,
-)
 from ui.components.news_timeline import (  # noqa: E402
     render_news_evidence_list,
     render_news_no_results,
@@ -77,11 +77,22 @@ from ui.components.result_card import (  # noqa: E402
     render_not_found,
     render_verified_card,
 )
+from ui.components.verdict_card import (  # noqa: E402
+    render_concerns,
+    render_evidence_sources,
+    render_final_assessment_unavailable,
+    render_key_reasons,
+    render_limitations,
+    render_positive_indicators,
+    render_unresolved_questions,
+    render_verdict_card,
+    render_verdict_explanation,
+)
 
 st.set_page_config(
     page_title="AURA - Charity Due Diligence Agent",
     page_icon="🔎",
-    layout="centered",
+    layout="wide",
 )
 
 
@@ -90,10 +101,25 @@ def load_css() -> None:
     st.markdown(f"<style>{css_path.read_text()}</style>", unsafe_allow_html=True)
 
 
-def _run_investigation(query: str) -> dict:
+def _catalog_by_id(state: dict) -> dict:
+    return {e["evidence_id"]: e for e in state.get("evidence_catalog", [])}
+
+
+def _evidence_id_for(state: dict, evidence_type: str) -> str | None:
+    for entry in state.get("evidence_catalog", []):
+        if entry.get("evidence_type") == evidence_type:
+            return entry.get("evidence_id")
+    return None
+
+
+def run_investigation(query: str) -> dict:
     """Stream the real LangGraph workflow, updating the UI as each node
     actually completes. Never marks a step done unless the corresponding
-    node's status says so.
+    node's status says so, and never sleeps or fabricates progress.
+
+    Called ONLY from the exact rerun where the user just clicked "Start
+    Investigation" - see the module docstring and
+    tests/test_streamlit_refresh_safety.py.
     """
     state: dict = {"user_query": query}
     graph = get_graph()
@@ -277,122 +303,170 @@ def _run_investigation(query: str) -> dict:
     return state
 
 
-def _render_result(state: dict) -> None:
-    identity_status = state.get("identity_status")
+def _render_identity_tab(state: dict) -> None:
+    render_verified_card(
+        state["selected_organization"],
+        state.get("identity_reasons", []),
+        state.get("identity_confidence", "LOW"),
+        evidence_id=_evidence_id_for(state, "organization"),
+    )
 
-    if identity_status == "verified":
-        render_verified_card(
-            state["selected_organization"], state.get("identity_reasons", []), state.get("identity_confidence", "LOW")
+
+def _render_filing_tab(state: dict) -> None:
+    financial_evidence_status = state.get("financial_evidence_status")
+    selected_filing = state.get("selected_filing")
+    if financial_evidence_status == "available" and selected_filing:
+        render_filing_card(
+            state["selected_organization"].get("name"),
+            selected_filing,
+            state.get("filing_selection_reason", ""),
+            evidence_id=_evidence_id_for(state, "filing"),
+        )
+        render_evidence_dashboard(state["financial_evidence"])
+        with st.expander("Raw structured filing evidence"):
+            st.json(state["financial_evidence"])
+        render_filing_history(state.get("filings", []), selected_filing.get("filing_id"))
+    elif financial_evidence_status == "error":
+        errors = state.get("filing_errors", [])
+        render_error_state(errors[-1] if errors else "AURA could not retrieve financial filing data.")
+    else:
+        st.markdown(
+            '<div class="aura-card aura-empty-state">'
+            '<div class="aura-empty-icon">📄</div>'
+            '<div class="aura-empty-title">No Form 990 evidence available</div>'
+            f'<div>{state.get("filing_selection_reason") or "No usable filing was found in the registry for this organization."}</div>'
+            "</div>",
+            unsafe_allow_html=True,
         )
 
-        financial_evidence_status = state.get("financial_evidence_status")
-        selected_filing = state.get("selected_filing")
-        if financial_evidence_status == "available" and selected_filing:
-            st.markdown(
-                "I verified the organization and retrieved its latest available Form 990 "
-                "evidence. Here are the underlying financial facts."
-            )
-            render_filing_card(
-                state["selected_organization"].get("name"),
-                selected_filing,
-                state.get("filing_selection_reason", ""),
-            )
-            render_evidence_dashboard(state["financial_evidence"])
 
-            if state.get("financial_metrics_status") in ("calculated", "partial"):
-                render_metrics_dashboard(state["financial_metrics"])
+def _render_financial_tab(state: dict) -> None:
+    if state.get("financial_metrics_status") in ("calculated", "partial"):
+        render_metrics_dashboard(state["financial_metrics"], evidence_id=_evidence_id_for(state, "financial_metric"))
+    else:
+        st.markdown(
+            '<div class="aura-card aura-empty-state">'
+            '<div class="aura-empty-icon">📊</div>'
+            '<div class="aura-empty-title">No financial metrics are calculable</div>'
+            "<div>This is neither a positive nor a negative signal on its own - it means the "
+            "underlying filing evidence needed for these ratios is not available.</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
-            render_filing_history(state.get("filings", []), selected_filing.get("filing_id"))
-        elif financial_evidence_status == "error":
-            errors = state.get("filing_errors", [])
-            render_error_state(errors[-1] if errors else "AURA could not retrieve financial filing data.")
-        else:
-            st.markdown(
-                '<div class="aura-card aura-empty-state">'
-                '<div class="aura-empty-icon">📄</div>'
-                '<div class="aura-empty-title">No Form 990 evidence available</div>'
-                f'<div>{state.get("filing_selection_reason") or "No usable filing was found in the registry for this organization."}</div>'
-                "</div>",
-                unsafe_allow_html=True,
-            )
 
-        news_status = state.get("news_status")
-        if news_status is not None:
-            st.markdown("**Recent News Investigation**")
-            investigation = state.get("news_investigation") or {}
-            render_news_summary_counts(
-                investigation.get("articles_found", 0), investigation.get("articles_relevant", 0)
-            )
-            if news_status == "completed":
-                render_news_evidence_list(state.get("news_evidence", []))
-            elif news_status == "no_results":
-                render_news_no_results()
-            elif news_status == "partial":
-                render_news_partial(state.get("news_errors", []))
-                render_news_evidence_list(state.get("news_evidence", []))
-            else:
-                render_news_unavailable(state.get("news_errors", []))
+def _render_news_tab(state: dict) -> None:
+    news_status = state.get("news_status")
+    if news_status is None:
+        st.markdown('<div class="aura-chat-hint">News investigation did not run for this identity.</div>', unsafe_allow_html=True)
+        return
 
-        critic_status = state.get("critic_status")
-        if critic_status is not None:
-            st.markdown("**AURA Evidence Review**")
-            if critic_status == "completed":
-                assessment = state["critic_assessment"]
-                render_critic_card(assessment)
-                render_conflicting_evidence(assessment)
-                render_key_findings(assessment)
-                render_evidence_gaps(assessment)
-                render_next_investigation(assessment)
-            else:
-                render_critic_unavailable(state.get("critic_errors", []))
+    investigation = state.get("news_investigation") or {}
+    render_news_summary_counts(investigation.get("articles_found", 0), investigation.get("articles_relevant", 0))
+    if news_status == "completed":
+        render_news_evidence_list(state.get("news_evidence", []), state.get("evidence_catalog", []))
+    elif news_status == "no_results":
+        render_news_no_results()
+    elif news_status == "partial":
+        render_news_partial(state.get("news_errors", []))
+        render_news_evidence_list(state.get("news_evidence", []), state.get("evidence_catalog", []))
+    else:
+        render_news_unavailable(state.get("news_errors", []))
 
-        retry_status = state.get("retry_status")
-        if retry_status is not None:
-            render_investigation_history(state.get("investigation_history", []))
-            render_investigation_summary(state)
 
-        final_assessment_status = state.get("final_assessment_status")
-        if final_assessment_status is not None:
-            st.markdown("**AURA Final Assessment**")
-            if final_assessment_status == "completed":
-                verdict = state["final_verdict"]
-                catalog_by_id = {e["evidence_id"]: e for e in state.get("evidence_catalog", [])}
-                render_verdict_card(verdict)
-                render_key_reasons(verdict, catalog_by_id)
-                render_concerns(verdict, catalog_by_id)
-                render_positive_indicators(verdict, catalog_by_id)
-                render_limitations(verdict)
-                render_unresolved_questions(verdict)
-                render_evidence_sources(verdict)
-            else:
-                render_final_assessment_unavailable(state.get("final_assessment_errors", []))
+def _render_critic_tab(state: dict) -> None:
+    critic_status = state.get("critic_status")
+    if critic_status is None:
+        st.markdown('<div class="aura-chat-hint">The evidence critic did not run for this identity.</div>', unsafe_allow_html=True)
+        return
+    if critic_status == "completed":
+        assessment = state["critic_assessment"]
+        render_critic_card(assessment)
+        render_conflicting_evidence(assessment)
+        render_key_findings(assessment)
+        render_evidence_gaps(assessment)
+        render_next_investigation(assessment)
+    else:
+        render_critic_unavailable(state.get("critic_errors", []))
 
-        if final_assessment_status is not None:
-            active_index = 8
-        elif retry_status is not None:
-            active_index = 7
-        elif critic_status is not None:
-            active_index = 6
-        elif news_status is not None:
-            active_index = 5
-        elif state.get("financial_metrics_status") is not None:
-            active_index = 4
-        elif financial_evidence_status:
-            active_index = 3
-        else:
-            active_index = 2
-        render_agent_activity(active_index=active_index)
+
+def _render_timeline_tab(state: dict) -> None:
+    retry_status = state.get("retry_status")
+    if retry_status is None:
+        st.markdown('<div class="aura-chat-hint">The self-correction loop did not run for this identity.</div>', unsafe_allow_html=True)
+        return
+    render_investigation_history(state.get("investigation_history", []))
+    render_investigation_summary(state)
+
+
+def _render_catalog_tab(state: dict) -> None:
+    render_evidence_catalog(state.get("evidence_catalog"))
+
+
+def _render_verdict_tab(state: dict) -> None:
+    final_assessment_status = state.get("final_assessment_status")
+    if final_assessment_status is None:
+        st.markdown('<div class="aura-chat-hint">The final assessment did not run for this identity.</div>', unsafe_allow_html=True)
+        return
+    if final_assessment_status == "completed":
+        verdict = state["final_verdict"]
+        catalog_by_id = _catalog_by_id(state)
+        render_verdict_card(verdict)
+        render_verdict_explanation(verdict, catalog_by_id)
+        render_key_reasons(verdict, catalog_by_id)
+        render_concerns(verdict, catalog_by_id)
+        render_positive_indicators(verdict, catalog_by_id)
+        render_limitations(verdict)
+        render_unresolved_questions(verdict)
+        render_evidence_sources(verdict)
+    else:
+        render_final_assessment_unavailable(state.get("final_assessment_errors", []))
+
+
+def render_dashboard(state: dict) -> None:
+    """Render the persisted investigation result. Pure rendering - never
+    invokes the graph, never calls Claude, never mutates `state`."""
+    identity_status = state.get("identity_status")
+
+    render_investigation_status(state)
+
+    if identity_status == "verified":
+        tabs = st.tabs(
+            [
+                "Identity",
+                "Filing Intelligence",
+                "Financial Analysis",
+                "News",
+                "Evidence Critic",
+                "Investigation Timeline",
+                "Evidence Catalog",
+                "Final Verdict",
+            ]
+        )
+        with tabs[0]:
+            _render_identity_tab(state)
+        with tabs[1]:
+            _render_filing_tab(state)
+        with tabs[2]:
+            _render_financial_tab(state)
+        with tabs[3]:
+            _render_news_tab(state)
+        with tabs[4]:
+            _render_critic_tab(state)
+        with tabs[5]:
+            _render_timeline_tab(state)
+        with tabs[6]:
+            _render_catalog_tab(state)
+        with tabs[7]:
+            _render_verdict_tab(state)
     elif identity_status == "ambiguous":
         render_ambiguous_candidates(state.get("candidates", []))
-        render_agent_activity(active_index=2)
     elif identity_status == "not_found":
         render_not_found()
-        render_agent_activity(active_index=2)
     else:
         errors = state.get("errors", []) or state.get("filing_errors", [])
         message = errors[-1] if errors else "AURA could not process that request."
         render_error_state(message)
-        render_agent_activity(active_index=0)
 
 
 def main() -> None:
@@ -406,19 +480,25 @@ def main() -> None:
 
     render_header(env=env)
 
-    if "aura_last_state" not in st.session_state:
-        st.session_state.aura_last_state = None
+    if "investigation_result" not in st.session_state:
+        st.session_state.investigation_result = None
 
-    query = render_chat_input()
+    query = render_investigation_form()
 
+    # This is the ONLY place the graph is ever invoked. `query` is
+    # non-None only on the exact rerun the user clicked "Start
+    # Investigation" - every other rerun (tab switch, expander toggle,
+    # page refresh within this session) leaves it None, so the persisted
+    # `investigation_result` below is rendered as-is without re-running
+    # anything, including the Phase 8 final assessment.
     if query:
-        st.session_state.aura_last_state = _run_investigation(query)
+        st.session_state.investigation_result = run_investigation(query)
 
-    if st.session_state.aura_last_state is None:
+    if st.session_state.investigation_result is None:
         render_empty_state()
-        render_agent_activity(active_index=None)
+        render_investigation_status(None)
     else:
-        _render_result(st.session_state.aura_last_state)
+        render_dashboard(st.session_state.investigation_result)
 
 
 if __name__ == "__main__":

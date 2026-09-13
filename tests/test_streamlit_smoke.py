@@ -31,5 +31,5 @@ def test_streamlit_app_imports_without_error(anthropic_key_set):
     module = importlib.import_module("ui.streamlit_app")
 
     assert hasattr(module, "main")
-    assert hasattr(module, "_run_investigation")
-    assert hasattr(module, "_render_result")
+    assert hasattr(module, "run_investigation")
+    assert hasattr(module, "render_dashboard")

@@ -133,13 +133,42 @@
   background: var(--aura-success);
 }
 
+.aura-step-dot.needs {
+  background: var(--aura-warning);
+}
+
+.aura-step-dot.unavailable {
+  background: var(--aura-danger);
+}
+
 .aura-step-label {
   color: var(--aura-text-secondary);
   font-size: 0.9rem;
+  flex: 1;
 }
 
 .aura-step.done .aura-step-label {
   color: var(--aura-text-primary);
+}
+
+.aura-step-status {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--aura-text-muted);
+}
+
+.aura-step-status-done {
+  color: var(--aura-success);
+}
+
+.aura-step-status-needs {
+  color: var(--aura-warning);
+}
+
+.aura-step-status-unavailable {
+  color: var(--aura-danger);
 }
 
 /* ---- Buttons (Streamlit override, scoped) ---- */
@@ -184,6 +213,19 @@ div.stButton > button:hover {
 .aura-badge.env-production {
   background: rgba(74, 222, 128, 0.15);
   color: var(--aura-success);
+}
+
+.aura-evidence-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(185, 140, 255, 0.14);
+  color: var(--aura-accent-2);
+  border: 1px solid rgba(185, 140, 255, 0.3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* ---- Animations ---- */

@@ -6,7 +6,11 @@ most important rule enforced here: an allegation is always labeled
 "Reported allegation," never "Confirmed misconduct" - AURA shows what the
 source reported, not a verdict on whether it's true.
 """
+from typing import Optional
+
 import streamlit as st
+
+from ui.components.evidence_badge import evidence_badge_html
 
 CLAIM_TYPE_LABEL = {
     "lawsuit": "Lawsuit",
@@ -55,12 +59,13 @@ MATCH_STATUS_LABEL = {
 }
 
 
-def render_news_card(evidence: dict) -> None:
+def render_news_card(evidence: dict, evidence_id: Optional[str] = None) -> None:
     article = evidence["article"]
     claim_label = CLAIM_TYPE_LABEL.get(evidence["claim_type"], "General Coverage")
     status_label = EVIDENCE_STATUS_LABEL.get(evidence["evidence_status"], "Unclassified")
     status_color = _EVIDENCE_STATUS_COLOR.get(evidence["evidence_status"], "var(--aura-text-secondary)")
     match_label = MATCH_STATUS_LABEL.get(evidence["match_status"], "")
+    badge_html = evidence_badge_html(evidence_id)
 
     published = article.get("published_at")
     published_display = published[:10] if published else "Date not reported"
@@ -76,7 +81,10 @@ def render_news_card(evidence: dict) -> None:
         <div class="aura-card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
                 <span class="aura-badge" style="background:rgba(124,157,255,0.15);color:var(--aura-accent);">{claim_label}</span>
-                <span style="color:{status_color};font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">{status_label}</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <span style="color:{status_color};font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">{status_label}</span>
+                    {badge_html}
+                </div>
             </div>
             <div style="font-size:1.05rem;font-weight:700;margin:6px 0;">{article["title"]}</div>
             <div style="color:var(--aura-text-secondary);font-size:0.85rem;margin-bottom:10px;">
