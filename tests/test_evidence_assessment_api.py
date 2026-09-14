@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import app.api.routes.evidence_assessment as route_module
 from app.core.config import get_settings
-from app.core.errors import LLMAuthenticationError, OrganizationNotFoundError
+from app.core.errors import LLMAuthenticationError
 from app.main import app
 from app.schemas.charity import OrganizationCandidate
 from app.schemas.critic import CriticAssessment

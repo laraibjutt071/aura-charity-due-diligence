@@ -1,0 +1,27 @@
+# Secrets and local config - never baked into the image (see Dockerfile
+# comment: ANTHROPIC_API_KEY etc. are injected at runtime only).
+.env
+.env.*
+!.env.example
+
+# VCS / local tooling
+.git
+.gitignore
+.claude
+.github
+
+# Python artifacts
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Not needed at runtime - keeps the build context and image small
+tests/
+*.md
+Dockerfile
+docker-compose.yml

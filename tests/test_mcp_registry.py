@@ -1,5 +1,4 @@
 """Tests for the Phase 11 closed MCP tool allowlist (app/mcp/registry.py)."""
-import pytest
 
 from app.mcp.registry import APPROVED_TOOLS, get_tool_descriptor, list_public_tool_metadata
 from app.mcp.schemas import SourceVerificationInput, SourceVerificationOutput

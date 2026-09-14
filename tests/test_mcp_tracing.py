@@ -17,7 +17,6 @@ import pytest
 import app.observability.tracing as tracing_module
 from app.core.config import get_settings
 from app.mcp.gateway import MCPGateway
-from app.mcp.schemas import SourceVerificationInput
 
 
 def _clear_client_cache_if_possible() -> None:

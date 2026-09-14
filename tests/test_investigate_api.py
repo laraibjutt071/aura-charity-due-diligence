@@ -15,7 +15,7 @@ from app.main import app
 from app.schemas.charity import OrganizationCandidate
 from app.schemas.critic import CriticAssessment
 from app.schemas.filing import FilingSelectionResult
-from app.schemas.investigation import InvestigationAction, InvestigationActionResult
+from app.schemas.investigation import InvestigationActionResult
 from app.schemas.news import NewsInvestigationResult, SearchWindow
 
 RED_CROSS = OrganizationCandidate(ein="53-0196605", name="American National Red Cross", city="Washington")

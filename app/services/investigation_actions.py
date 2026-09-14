@@ -11,7 +11,6 @@ from typing import Any
 
 from app.core.errors import AuraError, FilingNotFoundError, InvestigationIdentityMismatchError
 from app.core.logging import get_logger
-from app.schemas.filing import FilingRecord
 from app.schemas.investigation import InvestigationAction, InvestigationActionResult
 from app.services.filing_selection import select_filing
 from app.services.filing_service import fetch_filings

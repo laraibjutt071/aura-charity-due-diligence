@@ -31,7 +31,7 @@ like `model`/`generated_at`.
 """
 import re
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -43,6 +43,19 @@ from app.schemas.verdict import FinalEvidencePacket, FinalVerdict
 from app.services.evidence_catalog import build_evidence_catalog
 
 logger = get_logger("services.final_assessment")
+
+# Phase 12: mirrors app/services/evidence_critic.py's identical
+# resource-exhaustion guard - see that module's comment for the full
+# rationale. Duplicated (not imported) deliberately, matching this
+# function's own docstring's "trims exactly as evidence_critic does"
+# convention of parallel, independently-readable packet-trimming logic.
+_MAX_TEXT_FIELD_LENGTH = 2000
+
+
+def _truncate(text: str | None, max_length: int = _MAX_TEXT_FIELD_LENGTH) -> str | None:
+    if text is None or len(text) <= max_length:
+        return text
+    return text[:max_length] + "... [truncated]"
 
 _SYSTEM_PROMPT = """You are AURA's Final Assessment agent - the last step in a charity \
 due-diligence investigation. You are NOT a financial advisor, NOT a legal \
@@ -193,14 +206,14 @@ def build_final_evidence_packet(state: dict[str, Any]) -> FinalEvidencePacket:
 
     news_evidence_summary = [
         {
-            "title": e.get("article", {}).get("title"),
+            "title": _truncate(e.get("article", {}).get("title")),
             "publisher": e.get("article", {}).get("publisher"),
             "published_at": e.get("article", {}).get("published_at"),
             "url": e.get("article", {}).get("url"),
             "claim_type": e.get("claim_type"),
             "evidence_status": e.get("evidence_status"),
             "match_status": e.get("match_status"),
-            "supporting_text": e.get("supporting_text"),
+            "supporting_text": _truncate(e.get("supporting_text")),
             "freshness": e.get("freshness"),
             "age_days": e.get("age_days"),
         }

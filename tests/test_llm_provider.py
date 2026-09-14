@@ -13,7 +13,6 @@ from app.core.config import Settings
 from app.core.errors import (
     LLMAuthenticationError,
     LLMConnectionError,
-    LLMProviderError,
     LLMRateLimitError,
     LLMTimeoutError,
 )

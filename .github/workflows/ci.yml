@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+# Never dependent on secrets - every job must pass on a fork with no
+# repository secrets configured. Tests that would need a real Anthropic
+# key, a real LangSmith key, or a real external MCP server are gated
+# behind RUN_LIVE_LLM_TEST / RUN_LIVE_INTEGRATION_TESTS (both default
+# "false") and are simply never enabled here - see PHASE_12_REPORT.md
+# "CI/CD" for why paid/live checks are intentionally excluded from CI.
+env:
+  ANTHROPIC_API_KEY: sk-ant-ci-placeholder-key-not-real
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Dependency consistency check (pip check)
+        run: pip check
+
+      - name: Run test suite
+        run: pytest -q
+
+  quality:
+    name: Lint & Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dev dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check app/ ui/ tests/
+
+      - name: Static security scan (bandit)
+        run: bandit -r app/ ui/
+
+      - name: Dependency vulnerability scan (pip-audit)
+        # Advisory only - a known vulnerability in a pinned dependency
+        # should be triaged by a human (see PHASE_12_REPORT.md "Dependency
+        # & Supply-Chain Hardening"), not silently block every PR the
+        # moment a new CVE is published upstream.
+        run: pip-audit -r requirements.txt || true

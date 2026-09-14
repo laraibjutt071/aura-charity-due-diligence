@@ -305,7 +305,7 @@ class _NoopInvestigationTrace:
             try:
                 self._suppress_cm.__exit__(*exc_info)
             except Exception:
-                pass
+                logger.warning("Observability: failed to close ambient-trace suppression context.", exc_info=True)
         return False
 
 
@@ -350,7 +350,7 @@ class _LangSmithInvestigationTrace:
             try:
                 self._suppress_cm.__exit__(exc_type, exc, tb)
             except Exception:
-                pass
+                logger.warning("Observability: failed to close ambient-trace suppression context.", exc_info=True)
         return False
 
     def set_outcome(self, **fields: Any) -> None:

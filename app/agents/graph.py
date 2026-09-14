@@ -254,7 +254,7 @@ def _make_intake_node(llm_provider: Optional[LLMProvider]) -> Callable[[AuraStat
         try:
             provider = llm_provider or _default_provider()
             parsed = parse_charity_query(query, provider)
-        except RuntimeError as exc:
+        except RuntimeError:
             logger.error("Intake failed: AURA is not configured")
             return {
                 **state,
@@ -299,7 +299,7 @@ def _make_lookup_node(client: Optional[ProPublicaClient]) -> Callable[[AuraState
                 candidates = pp_client.search_organizations(query.charity_name, state=query.state)
             else:
                 candidates = []
-        except RuntimeError as exc:
+        except RuntimeError:
             logger.error("Charity lookup failed: AURA is not configured")
             return {
                 **state,

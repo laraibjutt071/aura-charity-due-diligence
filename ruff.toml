@@ -1,0 +1,14 @@
+# Phase 12: a deliberately focused rule set - correctness (pyflakes),
+# syntax errors, and security-relevant patterns (flake8-bandit's `S`
+# rules) - not a full style/formatting overhaul of an existing,
+# consistently-styled codebase. See PHASE_12_REPORT.md "Quality Checks".
+line-length = 120
+
+[lint]
+select = ["E9", "F", "S"]
+# Test files legitimately contain assert statements (S101), fake secret
+# literals used to verify redaction logic (S105/S106), and deliberate
+# try/except/pass around protocol-layer behavior differences (S110) -
+# none of these are real findings in a test suite. Production code under
+# app/ and ui/ gets the full S rule set.
+per-file-ignores = { "tests/*" = ["S101", "S105", "S106", "S110"] }

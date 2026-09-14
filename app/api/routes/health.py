@@ -69,7 +69,7 @@ async def health_llm(
 ) -> LLMHealthResponse:
     try:
         settings = get_settings()
-    except RuntimeError as exc:
+    except RuntimeError:
         logger.warning("LLM health check: configuration unavailable")
         return LLMHealthResponse(
             configured=False,

@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     aura_model: str = Field(default="claude-opus-5", alias="AURA_MODEL")
     aura_max_tokens: int = Field(default=4096, alias="AURA_MAX_TOKENS", gt=0)
     aura_temperature: Optional[float] = Field(default=None, alias="AURA_TEMPERATURE")
+    # Bounded timeout for every Claude API call (Phase 12). Previously
+    # relied on the Anthropic SDK's own default (10 minutes) - too long to
+    # call "bounded" for a synchronous web request; every other external
+    # client in this project (ProPublica, NewsAPI.org, MCP) already has an
+    # explicit, configurable timeout, so Claude gets one too.
+    aura_llm_timeout_seconds: float = Field(default=60.0, alias="AURA_LLM_TIMEOUT_SECONDS", gt=0, le=300)
 
     # --- Application ---
     app_env: str = Field(default="development", alias="APP_ENV")
@@ -89,6 +95,16 @@ class Settings(BaseSettings):
     aura_mcp_enabled: bool = Field(default=False, alias="AURA_MCP_ENABLED")
     aura_mcp_timeout_seconds: float = Field(default=10.0, alias="AURA_MCP_TIMEOUT_SECONDS", gt=0, le=60)
     aura_mcp_max_retries: int = Field(default=1, alias="AURA_MCP_MAX_RETRIES", ge=0, le=3)
+
+    # --- API hardening (Phase 12) ---
+    # All optional with production-sane defaults - see app/core/middleware.py.
+    aura_max_request_body_bytes: int = Field(
+        default=262_144, alias="AURA_MAX_REQUEST_BODY_BYTES", gt=0
+    )
+    aura_rate_limit_requests: int = Field(default=20, alias="AURA_RATE_LIMIT_REQUESTS", gt=0)
+    aura_rate_limit_window_seconds: float = Field(
+        default=60.0, alias="AURA_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
 
     @field_validator("anthropic_api_key")
     @classmethod

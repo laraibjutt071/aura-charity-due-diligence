@@ -1,0 +1,9 @@
+-r requirements.txt
+ruff==0.16.7
+bandit==1.9.4
+pip-audit==2.9.0
+# Used only by tests/test_ci_config.py to parse .github/workflows/ci.yml -
+# already an indirect dependency of uvicorn[standard], pinned explicitly
+# per this project's convention of pinning anything its own code (tests
+# included) imports directly.
+PyYAML==6.0.3

@@ -34,7 +34,8 @@ class AnthropicProvider(LLMProvider):
         self._max_tokens = settings.aura_max_tokens
         self._temperature = settings.aura_temperature
         self._client = anthropic.Anthropic(
-            api_key=settings.anthropic_api_key.get_secret_value()
+            api_key=settings.anthropic_api_key.get_secret_value(),
+            timeout=settings.aura_llm_timeout_seconds,
         )
 
     def invoke(self, prompt: str, *, system: Optional[str] = None) -> LLMResponse:
@@ -104,11 +105,11 @@ class AnthropicProvider(LLMProvider):
                 max_tokens=8,
                 messages=[{"role": "user", "content": "Reply with OK."}],
             )
-        except anthropic.AuthenticationError as exc:
+        except anthropic.AuthenticationError:
             return LLMConnectionStatus(
                 reachable=False, model=self._model, detail="Authentication failed."
             )
-        except anthropic.APIConnectionError as exc:
+        except anthropic.APIConnectionError:
             return LLMConnectionStatus(
                 reachable=False, model=self._model, detail="Connection error."
             )

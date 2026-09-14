@@ -35,6 +35,23 @@ from app.schemas.critic import CriticAssessment, CriticEvidencePacket
 
 logger = get_logger("services.evidence_critic")
 
+# Phase 12: NewsAPI.org (or any future news source) is an external,
+# untrusted service - nothing in its response schema bounds title/
+# description length. A pathologically large article body would bloat
+# both AURA's memory use and the Claude prompt for no evidentiary
+# benefit, since only the first couple of sentences of a news snippet
+# are ever meaningfully informative anyway. This never changes the raw
+# `NewsArticle`/`NewsEvidence` records stored in state (Phase 5's own
+# "preserve the source's real values" contract) - only what is copied
+# into the Claude-facing packet.
+_MAX_TEXT_FIELD_LENGTH = 2000
+
+
+def _truncate(text: Optional[str], max_length: int = _MAX_TEXT_FIELD_LENGTH) -> Optional[str]:
+    if text is None or len(text) <= max_length:
+        return text
+    return text[:max_length] + "... [truncated]"
+
 _SYSTEM_PROMPT = """You are the Evidence Critic for AURA, a charity due-diligence system.
 
 Your ONLY job is to assess whether the SUPPLIED evidence about a verified \
@@ -184,14 +201,14 @@ def build_evidence_packet(
 
     news_evidence_summary = [
         {
-            "title": e.get("article", {}).get("title"),
+            "title": _truncate(e.get("article", {}).get("title")),
             "publisher": e.get("article", {}).get("publisher"),
             "published_at": e.get("article", {}).get("published_at"),
             "url": e.get("article", {}).get("url"),
             "claim_type": e.get("claim_type"),
             "evidence_status": e.get("evidence_status"),
             "match_status": e.get("match_status"),
-            "supporting_text": e.get("supporting_text"),
+            "supporting_text": _truncate(e.get("supporting_text")),
             "freshness": e.get("freshness"),
             "age_days": e.get("age_days"),
         }

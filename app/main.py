@@ -19,6 +19,14 @@ from app.api.routes.news import router as news_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.core.middleware import (
+    DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_RATE_LIMIT_REQUESTS,
+    DEFAULT_RATE_LIMIT_WINDOW_SECONDS,
+    RateLimitMiddleware,
+    RequestLoggingMiddleware,
+    RequestSizeLimitMiddleware,
+)
 
 
 @asynccontextmanager
@@ -47,6 +55,34 @@ app = FastAPI(
 )
 
 register_exception_handlers(app)
+
+# Phase 12 production hardening. Middleware is configured from Settings
+# where available, but must never prevent the app from starting just
+# because configuration is incomplete (e.g. ANTHROPIC_API_KEY unset in a
+# throwaway/CI environment) - falls back to the same safe defaults
+# app/core/middleware.py itself uses.
+try:
+    _mw_settings = get_settings()
+    _max_body_bytes = _mw_settings.aura_max_request_body_bytes
+    _rate_limit_requests = _mw_settings.aura_rate_limit_requests
+    _rate_limit_window_seconds = _mw_settings.aura_rate_limit_window_seconds
+except RuntimeError:
+    _max_body_bytes = DEFAULT_MAX_BODY_BYTES
+    _rate_limit_requests = DEFAULT_RATE_LIMIT_REQUESTS
+    _rate_limit_window_seconds = DEFAULT_RATE_LIMIT_WINDOW_SECONDS
+
+# Order matters: outermost middleware added last runs first. Logging
+# wraps everything (including rejections below); size limiting happens
+# before rate limiting so an oversized request never counts against a
+# client's rate budget.
+app.add_middleware(
+    RateLimitMiddleware,
+    max_requests=_rate_limit_requests,
+    window_seconds=_rate_limit_window_seconds,
+)
+app.add_middleware(RequestSizeLimitMiddleware, max_body_bytes=_max_body_bytes)
+app.add_middleware(RequestLoggingMiddleware)
+
 app.include_router(health_router)
 app.include_router(charities_router)
 app.include_router(filings_router)
