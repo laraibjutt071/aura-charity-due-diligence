@@ -200,6 +200,37 @@ render_evidence_catalog([
     assert "aura-evidence-card" in combined
 
 
+def test_verified_card_shows_tax_deductibility_status_when_available():
+    combined = _render_and_get_markdown(
+        """
+import streamlit as st
+from ui.components.result_card import render_verified_card
+render_verified_card({
+    "name": "American National Red Cross", "ein": "53-0196605", "city": "Washington", "state": "DC",
+    "classification": "501(c)(3)",
+    "exemption_status": {"deductibility_status": "Contributions are deductible.", "is_private_foundation": False},
+}, ["Exact name match"], "HIGH")
+        """
+    )
+    assert "Contributions are deductible." in combined
+    assert "Public charity" in combined
+
+
+def test_verified_card_omits_deductibility_row_when_not_available():
+    combined = _render_and_get_markdown(
+        """
+import streamlit as st
+from ui.components.result_card import render_verified_card
+render_verified_card({
+    "name": "American National Red Cross", "ein": "53-0196605", "city": "Washington", "state": "DC",
+    "classification": "501(c)(3)",
+}, ["Exact name match"], "HIGH")
+        """
+    )
+    assert "Tax-Deductible Contributions" in combined
+    assert "Not available" in combined
+
+
 def test_mcp_source_verification_entries_render_with_their_own_group_label():
     combined = _render_and_get_markdown(
         """

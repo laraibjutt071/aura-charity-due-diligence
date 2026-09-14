@@ -29,6 +29,7 @@ from app.core.errors import (
 from app.core.logging import get_logger
 from app.schemas.charity import OrganizationCandidate
 from app.schemas.filing import FilingRecord
+from app.services.irs_exemption_status import decode_exemption_status
 
 logger = get_logger("services.propublica")
 
@@ -92,6 +93,7 @@ def _normalize_organization(raw: dict) -> Optional[OrganizationCandidate]:
         classification=classification,
         ntee_code=raw.get("ntee_code") or None,
         profile_url=profile_url,
+        exemption_status=decode_exemption_status(raw),
     )
 
 

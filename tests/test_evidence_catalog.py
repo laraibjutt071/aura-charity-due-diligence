@@ -133,6 +133,52 @@ def test_no_mcp_verifications_produces_no_mcp_entries():
     assert not any(e.evidence_id.startswith("MCP-") for e in catalog)
 
 
+def test_tax_exemption_status_produces_taxstatus_001():
+    org_with_exemption = {
+        **ORG,
+        "exemption_status": {
+            "deductibility_code": "1", "deductibility_status": "Contributions are deductible.",
+            "foundation_code": "15", "foundation_status": "Public charity.", "is_private_foundation": False,
+            "exempt_organization_status_code": "01", "exempt_organization_status": "Unconditional Exemption.",
+            "ruling_date": "1938-12-01",
+        },
+    }
+    catalog = build_evidence_catalog({"selected_organization": org_with_exemption})
+    tax_refs = [e for e in catalog if e.evidence_id == "TAXSTATUS-001"]
+    assert len(tax_refs) == 1
+    assert tax_refs[0].evidence_type == "tax_exemption_status"
+    assert tax_refs[0].summary == "Contributions are deductible."
+    assert tax_refs[0].date == "1938-12-01"
+
+
+def test_no_exemption_status_produces_no_taxstatus_entry():
+    catalog = build_evidence_catalog({"selected_organization": ORG})
+    assert not any(e.evidence_id.startswith("TAXSTATUS-") for e in catalog)
+
+
+def test_taxstatus_entry_appears_after_org_before_filing_in_full_state():
+    org_with_exemption = {
+        **ORG,
+        "exemption_status": {
+            "deductibility_code": "1", "deductibility_status": "Contributions are deductible.",
+            "foundation_code": "15", "foundation_status": "Public charity.", "is_private_foundation": False,
+            "exempt_organization_status_code": "01", "exempt_organization_status": "Unconditional Exemption.",
+            "ruling_date": "1938-12-01",
+        },
+    }
+    state = {
+        "selected_organization": org_with_exemption, "selected_filing": FILING,
+        "financial_metrics": {"metrics_status": "partial"}, "news_evidence": NEWS_EVIDENCE,
+        "critic_assessment": CRITIC_ASSESSMENT, "investigation_history": INVESTIGATION_HISTORY,
+    }
+    catalog = build_evidence_catalog(state)
+    ids = [e.evidence_id for e in catalog]
+    assert ids == [
+        "ORG-001", "TAXSTATUS-001", "FILING-001", "FIN-001", "NEWS-001", "NEWS-002",
+        "CRITIC-001", "INVESTIGATION-001",
+    ]
+
+
 def test_mcp_entry_appears_after_investigation_entries_in_full_state():
     state = {
         "selected_organization": ORG, "selected_filing": FILING,

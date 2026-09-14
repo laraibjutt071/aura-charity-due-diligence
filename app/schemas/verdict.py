@@ -29,6 +29,7 @@ VerdictConfidence = Literal["high", "medium", "low"]
 EvidenceReferenceType = Literal[
     "organization", "filing", "financial_metric", "news", "critic_assessment", "investigation_action",
     "source_verification",  # Phase 11: MCP-backed source/domain verification
+    "tax_exemption_status",  # IRS EO BMF deductibility/foundation/exemption status (deepened ProPublica usage)
 ]
 FinalAssessmentStatus = Literal["completed", "unavailable"]
 

@@ -147,6 +147,7 @@ def build_final_evidence_packet(state: dict[str, Any]) -> FinalEvidencePacket:
     organization = state.get("selected_organization")
     org_summary = None
     if organization:
+        exemption_status = organization.get("exemption_status")
         org_summary = {
             "name": organization.get("name"),
             "sub_name": organization.get("sub_name"),
@@ -154,6 +155,8 @@ def build_final_evidence_packet(state: dict[str, Any]) -> FinalEvidencePacket:
             "state": organization.get("state"),
             "city": organization.get("city"),
             "classification": organization.get("classification"),
+            "tax_deductibility_status": (exemption_status or {}).get("deductibility_status"),
+            "is_private_foundation": (exemption_status or {}).get("is_private_foundation"),
         }
 
     selected_filing = state.get("selected_filing")

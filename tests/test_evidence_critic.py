@@ -334,3 +334,17 @@ def test_system_prompt_documents_source_verifications_as_supplementary():
     lowered = _SYSTEM_PROMPT.lower()
     assert "source_verifications" in lowered
     assert "supplementary" in lowered or "not proof" in lowered or "never proof" in lowered
+
+
+# --- IRS tax-exemption/deductibility status reaches the Critic's packet ---
+
+def test_packet_includes_tax_deductibility_status_when_present():
+    org_with_exemption = {**ORG, "exemption_status": {"deductibility_status": "Contributions are deductible.", "is_private_foundation": False}}
+    packet = build_packet(organization=org_with_exemption)
+    assert packet.organization["tax_deductibility_status"] == "Contributions are deductible."
+    assert packet.organization["is_private_foundation"] is False
+
+
+def test_packet_reports_none_deductibility_status_when_absent():
+    packet = build_packet(organization=ORG)
+    assert packet.organization["tax_deductibility_status"] is None

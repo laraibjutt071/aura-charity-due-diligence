@@ -10,6 +10,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.irs_status import IRSExemptionStatus
+
 # USPS two-letter state/territory codes accepted by ProPublica's state[id] filter.
 US_STATE_CODES = {
     "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID",
@@ -101,6 +103,12 @@ class OrganizationCandidate(BaseModel):
     ntee_code: Optional[str] = None
     profile_url: Optional[str] = None
     source: str = "ProPublica Nonprofit Explorer"
+    # Populated only from a full `get_organization()` lookup (never from
+    # a `search_organizations()` result, which ProPublica returns with a
+    # lighter object) - see app/services/irs_exemption_status.py. `None`
+    # means the source simply didn't report these codes, never that
+    # contributions are or aren't deductible.
+    exemption_status: Optional[IRSExemptionStatus] = None
 
 
 class IdentityCandidate(BaseModel):

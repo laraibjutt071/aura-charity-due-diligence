@@ -311,6 +311,91 @@ def _verify_source_authenticity(
     )
 
 
+def _verify_profile_authenticity(
+    action: InvestigationAction, state: dict[str, Any], attempt: int
+) -> tuple[InvestigationActionResult, dict[str, Any]]:
+    """The organization-profile counterpart to `_verify_source_authenticity()`
+    above - identical shape and identical safety contract, verifying
+    `selected_organization.profile_url` (a Candid/GuideStar link
+    ProPublica itself reports) instead of a filing's `document_url`, via
+    the separate `verify_profile_url` MCP tool and its own, independently
+    audited domain allowlist (app/mcp/security.py::ALLOWED_PROFILE_DOMAINS).
+    Appends to the exact same `mcp_source_verifications` state field -
+    never a second evidence list - so it flows through the identical
+    evidence-catalog/Critic-packet wiring with no additional code.
+    """
+    from app.mcp.gateway import MCPGateway  # local import: keeps Phase 7's core loop decoupled from Phase 11
+
+    organization = state.get("selected_organization") or {}
+    profile_url = organization.get("profile_url")
+    evidence_before = len(state.get("mcp_source_verifications", []))
+
+    if not profile_url:
+        return (
+            InvestigationActionResult(
+                action_type=action.action_type, attempt=attempt, status="no_new_evidence", reason=action.reason,
+                evidence_count_before=evidence_before, evidence_count_after=evidence_before,
+                result_summary="No organization profile URL is available to verify.",
+                executed_at=_now(),
+            ),
+            {},
+        )
+
+    mcp_result = MCPGateway.execute("verify_profile_url", {"url": profile_url, "label": "organization_profile"})
+
+    if mcp_result.status == "success" and mcp_result.output:
+        record = {
+            "url": mcp_result.output.get("url"),
+            "domain": mcp_result.output.get("domain"),
+            "allowed": mcp_result.output.get("allowed"),
+            "reason": mcp_result.output.get("reason"),
+            "checked_at": mcp_result.output.get("checked_at"),
+            "tool_name": mcp_result.tool_name,
+            "mcp_server": mcp_result.provenance.mcp_server if mcp_result.provenance else None,
+        }
+        updates = {"mcp_source_verifications": [*state.get("mcp_source_verifications", []), record]}
+        return (
+            InvestigationActionResult(
+                action_type=action.action_type, attempt=attempt, status="executed", reason=action.reason,
+                evidence_count_before=evidence_before, evidence_count_after=evidence_before + 1, evidence_added=1,
+                result_summary=f"Independently verified the organization's profile source domain ({record['domain']}) via MCP.",
+                executed_at=_now(),
+            ),
+            updates,
+        )
+
+    if mcp_result.status == "no_new_evidence" and mcp_result.output:
+        record = {
+            "url": mcp_result.output.get("url"),
+            "domain": mcp_result.output.get("domain"),
+            "allowed": mcp_result.output.get("allowed"),
+            "reason": mcp_result.output.get("reason"),
+            "checked_at": mcp_result.output.get("checked_at"),
+            "tool_name": mcp_result.tool_name,
+            "mcp_server": mcp_result.provenance.mcp_server if mcp_result.provenance else None,
+        }
+        updates = {"mcp_source_verifications": [*state.get("mcp_source_verifications", []), record]}
+        return (
+            InvestigationActionResult(
+                action_type=action.action_type, attempt=attempt, status="no_new_evidence", reason=action.reason,
+                evidence_count_before=evidence_before, evidence_count_after=evidence_before + 1,
+                result_summary=f"Profile verification completed - the domain ({record['domain']}) is not on the approved allowlist.",
+                executed_at=_now(),
+            ),
+            updates,
+        )
+
+    return (
+        InvestigationActionResult(
+            action_type=action.action_type, attempt=attempt, status="failed", reason=action.reason,
+            evidence_count_before=evidence_before, evidence_count_after=evidence_before,
+            result_summary="Profile verification could not be completed.",
+            error=mcp_result.error, executed_at=_now(),
+        ),
+        {},
+    )
+
+
 def execute_action(
     action: InvestigationAction,
     state: dict[str, Any],
@@ -347,6 +432,9 @@ def execute_action(
 
     if action.action_type == "verify_source_authenticity":
         return _verify_source_authenticity(action, state, attempt)
+
+    if action.action_type == "verify_profile_authenticity":
+        return _verify_profile_authenticity(action, state, attempt)
 
     # action_type == "stop" (or anything else) - nothing to execute.
     return (

@@ -547,6 +547,41 @@ donation recommendation or a risk score - see [PHASE_6_REPORT.md](PHASE_6_REPORT
 for the full Critic architecture, hallucination defense, and prompt
 injection defense.
 
+## IRS Tax-Exemption & Deductibility Status
+
+Deeper use of the SAME already-integrated ProPublica API - not a new
+external data source or a new credential. `get_organization()`'s real
+`/organizations/{ein}.json` response already carries IRS Exempt
+Organizations Business Master File codes (`deductibility_code`,
+`foundation_code`, `exempt_organization_status_code`, `ruling_date`)
+that were previously fetched and silently discarded during
+normalization. `app/services/irs_exemption_status.py` now decodes them
+using lookup tables transcribed verbatim from the IRS's own published
+documentation (Publication 5926 and the EO BMF extract information
+sheet, fetched and read directly during this feature's implementation -
+never recalled from memory) and answers, factually, the question a Form
+990's raw numbers don't: **"are my contributions to this organization
+even tax-deductible?"**
+
+- `OrganizationCandidate.exemption_status` (`Optional[IRSExemptionStatus]`)
+  is populated only from a full EIN lookup (never from a name-search
+  result, which ProPublica returns with a lighter object) - `None` means
+  the source simply didn't report these codes, never a guess.
+- Every value shown is either a verified IRS code meaning or an honest
+  `"IRS code 'NN' - not independently decoded"` fallback - the same
+  "never invent a fact" discipline as `not_calculable` financial metrics
+  and `reported_allegation` news classification.
+- Surfaced in the Identity tab (`Tax-Deductible Contributions`,
+  `Foundation Type`), in the Evidence Catalog as `TAXSTATUS-001`, and in
+  both the Evidence Critic's and Final Assessment's evidence packets
+  (`tax_deductibility_status`, `is_private_foundation`) - never a new,
+  separate evidence pipeline.
+- See `tests/test_irs_exemption_status.py` for the exact code
+  transcription (including a real regression guard for a zero-padding
+  bug caught and fixed during this feature's own implementation:
+  deductibility codes are single-digit per the IRS documentation, unlike
+  the two-digit foundation/status codes).
+
 ## News Investigation (Phase 5)
 
 - **Provider:** [NewsAPI.org](https://newsapi.org) `/v2/everything` — chosen
@@ -950,14 +985,29 @@ unreachable endpoint during this phase's implementation).
 ## MCP Integration (Phase 11)
 
 A small, optional, safety-first extension layer that lets AURA's
-investigation loop call ONE approved, read-only Model Context Protocol
-(MCP) tool - `verify_source_url` - to independently check that a filing
-document's URL points to an approved evidence-source domain. This is a
-controlled EXTENSION, not a replacement for AURA's deterministic
-architecture: MCP never decides a verdict, a retry route, an identity
-match, or a financial figure, and every existing service (ProPublica
-client, news service, filing parser, financial engine, Evidence Critic,
-Final Assessment engine) is completely untouched.
+investigation loop call approved, read-only Model Context Protocol
+(MCP) tools to independently check a URL already present in AURA's own
+evidence:
+
+- `verify_source_url` - checks a filing's `document_url` against
+  ProPublica's own domains.
+- `verify_profile_url` - checks an organization's `profile_url`
+  (ProPublica's `guidestar_url`, i.e. Candid/GuideStar) against a
+  **separate**, independently-audited allowlist
+  (`guidestar.org`/`candid.org`/`projects.propublica.org`). Selected as
+  a fallback only when no filing `document_url` exists to verify instead
+  - never both in the same investigation.
+
+This is a controlled EXTENSION, not a replacement for AURA's
+deterministic architecture: MCP never decides a verdict, a retry route,
+an identity match, or a financial figure, and every existing service
+(ProPublica client, news service, filing parser, financial engine,
+Evidence Critic, Final Assessment engine) is completely untouched. Both
+tools share the same input/output schema, the same
+`MCPGateway.execute()` entry point, and the same
+`mcp_source_verifications` evidence-catalog wiring - adding the second
+tool required zero changes to the gateway, the evidence catalog, or the
+Evidence Critic/Final Assessment packet builders.
 
 ```
 AURA
@@ -998,10 +1048,11 @@ uses (`app/services/investigation_actions.py`), never a second loop or a
 parallel code path.
 
 **Tool allowlist:** `app/mcp/registry.py::APPROVED_TOOLS` is a hardcoded
-Python dict literal - the only tool approved today is `verify_source_url`
-(read-only). A tool name outside this set is rejected outright by
-`MCPGateway.execute()` before anything else happens; nothing in this
-project can add a tool to the allowlist at runtime, from an MCP server's
+Python dict literal - the two tools approved today are `verify_source_url`
+and `verify_profile_url` (both read-only). A tool name outside this set
+is rejected outright by `MCPGateway.execute()` before anything else
+happens; nothing in this project can add a tool to the allowlist at
+runtime, from an MCP server's
 own self-reported tool list, or from a user request.
 
 **The one entry point:** `app/mcp/gateway.py::MCPGateway.execute()` is

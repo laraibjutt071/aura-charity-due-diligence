@@ -173,6 +173,40 @@ def test_get_organization_by_ein_success():
     assert org.city == "Washington"
 
 
+def test_get_organization_decodes_irs_exemption_status_when_present():
+    """SAMPLE_ORG doesn't include these codes - a real, richer raw
+    response (matching what /organizations/{ein}.json actually returns,
+    verified live this session) does, and get_organization() must
+    surface the decoded result on the returned OrganizationCandidate."""
+    raw_with_exemption = {
+        **SAMPLE_ORG, "deductibility_code": 1, "foundation_code": 15,
+        "exempt_organization_status_code": 1, "ruling_date": "1938-12-01",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"organization": raw_with_exemption, "filings_with_data": []})
+
+    client = make_client(handler)
+    org = client.get_organization("53-0196605")
+
+    assert org.exemption_status is not None
+    assert org.exemption_status.deductibility_status == "Contributions are deductible."
+    assert org.exemption_status.is_private_foundation is False
+
+
+def test_get_organization_exemption_status_is_none_when_codes_absent():
+    """SAMPLE_ORG (as used by every other test in this file) has none of
+    the exemption codes - confirms the absence is reported honestly as
+    `None`, never a fabricated default."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"organization": SAMPLE_ORG, "filings_with_data": []})
+
+    client = make_client(handler)
+    org = client.get_organization("53-0196605")
+
+    assert org.exemption_status is None
+
+
 def test_get_organization_not_found_returns_none():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404)

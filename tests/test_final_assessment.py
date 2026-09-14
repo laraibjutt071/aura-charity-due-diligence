@@ -395,6 +395,13 @@ def test_mcp_evidence_cannot_override_critic_insufficient_evidence_gate():
     assert any("Evidence Critic" in limitation for limitation in verdict.limitations)
 
 
+def test_final_assessment_packet_includes_tax_deductibility_status():
+    org_with_exemption = {**ORG, "exemption_status": {"deductibility_status": "Contributions are not deductible.", "is_private_foundation": True}}
+    packet = build_final_evidence_packet(base_state(selected_organization=org_with_exemption))
+    assert packet.organization["tax_deductibility_status"] == "Contributions are not deductible."
+    assert packet.organization["is_private_foundation"] is True
+
+
 def test_disallowed_mcp_verification_does_not_by_itself_force_a_negative_verdict():
     """A disallowed MCP verification is a caution signal for the Critic to
     weigh, not a rule AURA's Python code enforces directly - the final

@@ -65,12 +65,13 @@ def test_list_mcp_tools_endpoint_returns_public_metadata_only(client):
     response = client.get("/api/v1/mcp/tools")
     assert response.status_code == 200
     tools = response.json()
-    assert len(tools) == 1
-    tool = tools[0]
-    assert set(tool.keys()) == {"name", "description", "risk", "enabled"}
-    assert tool["name"] == "verify_source_url"
-    assert tool["risk"] == "read_only"
-    assert tool["enabled"] is True
+    assert len(tools) == 2
+    names = {t["name"] for t in tools}
+    assert names == {"verify_source_url", "verify_profile_url"}
+    for tool in tools:
+        assert set(tool.keys()) == {"name", "description", "risk", "enabled"}
+        assert tool["risk"] == "read_only"
+        assert tool["enabled"] is True
 
 
 def test_list_mcp_tools_endpoint_available_regardless_of_mcp_enabled_flag(client):
@@ -79,7 +80,7 @@ def test_list_mcp_tools_endpoint_available_regardless_of_mcp_enabled_flag(client
     require MCP to be enabled."""
     response = client.get("/api/v1/mcp/tools")
     assert response.status_code == 200
-    assert len(response.json()) == 1
+    assert len(response.json()) == 2
 
 
 def test_no_arbitrary_tool_execution_endpoint_exists(client):

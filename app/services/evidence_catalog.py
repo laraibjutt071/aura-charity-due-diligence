@@ -39,6 +39,20 @@ def build_evidence_catalog(state: dict[str, Any]) -> list[EvidenceReference]:
             )
         )
 
+    exemption_status = (organization or {}).get("exemption_status")
+    if exemption_status:
+        catalog.append(
+            EvidenceReference(
+                evidence_id="TAXSTATUS-001",
+                evidence_type="tax_exemption_status",
+                title="IRS tax-exemption & deductibility status",
+                source="IRS Exempt Organizations Business Master File (via ProPublica Nonprofit Explorer)",
+                source_url=None,
+                date=exemption_status.get("ruling_date"),
+                summary=exemption_status.get("deductibility_status", "Unknown - not reported by the source"),
+            )
+        )
+
     filing = state.get("selected_filing")
     if filing:
         catalog.append(

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 # list is the ONLY way to make a new tool callable - nothing in this
 # project can invoke a tool name outside this set (see
 # app/mcp/registry.py, which is keyed by this exact type).
-MCPToolName = Literal["verify_source_url"]
+MCPToolName = Literal["verify_source_url", "verify_profile_url"]
 
 MCPRiskClassification = Literal["read_only"]
 
@@ -21,13 +21,18 @@ MCPCallStatus = Literal["success", "no_new_evidence", "failed", "blocked", "time
 
 
 class SourceVerificationInput(BaseModel):
-    """Input for the `verify_source_url` tool.
+    """Input shared by both URL-verification tools (`verify_source_url`
+    and `verify_profile_url`) - structurally identical (a URL plus a
+    human-readable label), so one schema serves both rather than two
+    near-duplicates. Which domain allowlist applies is decided by the
+    TOOL NAME, not by this schema.
 
     `url` is always a URL already present in AURA's own evidence (e.g. a
-    Form 990 filing's `document_url`) - this tool never accepts a URL
-    from free-text user input, only from already-verified application
-    state. Enforced by the caller (app/services/investigation_actions.py),
-    not by this schema alone - this schema only enforces basic shape/size.
+    Form 990 filing's `document_url`, or a ProPublica-reported
+    `profile_url`) - this tool never accepts a URL from free-text user
+    input, only from already-verified application state. Enforced by the
+    caller (app/services/investigation_actions.py), not by this schema
+    alone - this schema only enforces basic shape/size.
     """
 
     url: str = Field(min_length=1, max_length=2048)

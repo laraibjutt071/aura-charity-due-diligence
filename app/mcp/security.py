@@ -31,6 +31,30 @@ ALLOWED_SOURCE_DOMAINS = frozenset(
     }
 )
 
+# A second, separately-reasoned closed allowlist for the `verify_profile_url`
+# tool - covers the two real, independently-operated nonprofit-data
+# registries whose profile pages ProPublica's own `guidestar_url` field
+# already links to (Candid, formerly GuideStar), plus ProPublica's own
+# domain as a fallback when no external profile exists. Kept as a
+# SEPARATE constant from ALLOWED_SOURCE_DOMAINS (never merged into one
+# "AURA trusts everything" set) so each tool's blast radius stays
+# independently auditable.
+ALLOWED_PROFILE_DOMAINS = frozenset(
+    {
+        # Base domains only - the subdomain-matching rule in
+        # assert_url_is_safe() (`hostname.endswith(f".{d}")`) already
+        # covers "www." and any other real subdomain automatically, so
+        # explicit "www.*" entries would be redundant. Verified live
+        # this phase that `www.candid.org` does NOT actually resolve
+        # (only bare `candid.org` does) - one more instance of this
+        # project's "verify real external behavior, never assume"
+        # discipline catching a wrong assumption before it shipped.
+        "guidestar.org",
+        "candid.org",
+        "projects.propublica.org",
+    }
+)
+
 _ALLOWED_SCHEMES = frozenset({"https"})
 
 
@@ -55,9 +79,17 @@ def _is_private_or_reserved(ip_str: str) -> bool:
 _BLOCKED_HOSTNAMES = frozenset({"metadata.google.internal", "localhost"})
 
 
-def assert_url_is_safe(url: str) -> None:
+def assert_url_is_safe(url: str, *, allowed_domains: frozenset[str] = ALLOWED_SOURCE_DOMAINS) -> None:
     """Raise MCPSecurityError unless `url` is a safe, allowlisted HTTPS
     URL to an approved evidence-source domain.
+
+    `allowed_domains` defaults to `ALLOWED_SOURCE_DOMAINS` (the
+    `verify_source_url` tool's own allowlist) so every existing call site
+    and test is unaffected; `verify_profile_url` passes
+    `ALLOWED_PROFILE_DOMAINS` explicitly. Every other check (scheme,
+    credentials, private/reserved IPs, DNS-rebinding) is identical and
+    equally strict regardless of which allowlist is used - only the
+    final "is this domain one we've decided to trust" step differs.
 
     Checks, in order:
       1. The URL parses at all, and has a hostname.
@@ -97,7 +129,7 @@ def assert_url_is_safe(url: str) -> None:
     if _is_private_or_reserved(hostname):
         raise MCPSecurityError(log_detail=f"hostname is a private/reserved IP literal: {hostname}")
 
-    if not (hostname in ALLOWED_SOURCE_DOMAINS or any(hostname.endswith(f".{d}") for d in ALLOWED_SOURCE_DOMAINS)):
+    if not (hostname in allowed_domains or any(hostname.endswith(f".{d}") for d in allowed_domains)):
         raise MCPSecurityError(log_detail=f"domain not in allowlist: {hostname}")
 
     try:

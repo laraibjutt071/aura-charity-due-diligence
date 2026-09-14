@@ -21,7 +21,13 @@ Priority order (highest first) - see PHASE_7_REPORT.md "Action Priority":
      via the MCP gateway (only suggested when MCP is actually enabled -
      see app/mcp/gateway.py::is_mcp_enabled() - so a disabled/unconfigured
      MCP layer never wastes one of the loop's bounded retry attempts)
-  6. nothing safe left to try -> stop
+  6. the Critic rated source quality weak/unknown, no filing document
+     URL exists, but the organization has a profile URL (Candid/
+     GuideStar, via ProPublica) -> verify_profile_authenticity via the
+     MCP gateway's separate `verify_profile_url` tool (same MCP-enabled
+     gate as priority 5; mutually exclusive with it in practice since
+     one requires a document_url and the other requires its absence)
+  7. nothing safe left to try -> stop
 
 Each action type may be attempted at most once per investigation run
 (tracked via `action_history`) - this is the project's duplicate-action
@@ -105,6 +111,17 @@ def select_investigation_action(
             f"The Evidence Critic rated source quality as '{assessment.source_quality}' - "
             "independently verifying the filing document's source domain via the approved MCP tool.",
             "selected_filing",
+        ),
+        (
+            assessment.source_quality in ("weak", "unknown")
+            and not bool((state.get("selected_filing") or {}).get("document_url"))
+            and bool((state.get("selected_organization") or {}).get("profile_url"))
+            and _mcp_source_verification_available(),
+            "verify_profile_authenticity",
+            f"The Evidence Critic rated source quality as '{assessment.source_quality}' and no filing "
+            "document is available to check - independently verifying the organization's profile "
+            "source domain via the approved MCP tool instead.",
+            "selected_organization",
         ),
     ]
 

@@ -13,7 +13,7 @@ from app.services.investigation_planner import select_investigation_action
 
 ALLOWED_ACTIONS = {
     "fetch_additional_filing", "search_recent_news", "broaden_news_search",
-    "verify_identity_context", "verify_source_authenticity", "stop",
+    "verify_identity_context", "verify_source_authenticity", "verify_profile_authenticity", "stop",
 }
 
 
@@ -203,6 +203,67 @@ def test_mcp_verification_already_attempted_is_never_selected_again(monkeypatch)
     history = [{"action_type": "verify_source_authenticity", "status": "executed"}]
     action = select_investigation_action(_assessment(source_quality="weak"), state, history)
     assert action.action_type != "verify_source_authenticity"
+
+
+def test_weak_source_quality_without_document_url_triggers_profile_verification_when_available(monkeypatch):
+    """When no filing document exists to check but the organization has
+    a profile URL, the planner falls back to verify_profile_authenticity
+    instead of giving up."""
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1}, "selected_filing": {},
+        "selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type == "verify_profile_authenticity"
+
+
+def test_profile_verification_never_suggested_when_document_url_exists():
+    """verify_source_authenticity takes priority - profile verification
+    is a fallback, not an alternative, when a document_url IS available."""
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1},
+        "selected_filing": {"document_url": "https://projects.propublica.org/file.pdf"},
+        "selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type != "verify_profile_authenticity"
+
+
+def test_profile_verification_never_suggested_when_mcp_disabled():
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1}, "selected_filing": {},
+        "selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type != "verify_profile_authenticity"
+    assert action.action_type == "stop"
+
+
+def test_profile_verification_never_suggested_without_a_profile_url(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1}, "selected_filing": {},
+        "selected_organization": {},
+    }
+    action = select_investigation_action(_assessment(source_quality="weak"), state, [])
+    assert action.action_type != "verify_profile_authenticity"
+
+
+def test_profile_verification_already_attempted_is_never_selected_again(monkeypatch):
+    monkeypatch.setattr("app.mcp.gateway.is_mcp_enabled", lambda settings=None: True)
+    state = {
+        "financial_evidence_status": "available", "news_status": "completed",
+        "news_investigation": {"articles_relevant": 1}, "selected_filing": {},
+        "selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"},
+    }
+    history = [{"action_type": "verify_profile_authenticity", "status": "executed"}]
+    action = select_investigation_action(_assessment(source_quality="weak"), state, history)
+    assert action.action_type != "verify_profile_authenticity"
 
 
 def test_mcp_broken_enabled_check_never_crashes_planning(monkeypatch):

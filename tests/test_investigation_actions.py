@@ -337,4 +337,90 @@ def test_verify_source_authenticity_never_crashes_on_gateway_failure(mcp_enabled
     )
 
     assert result.status == "failed"
+
+
+# --- verify_profile_authenticity (MCP-backed, mirrors verify_source_authenticity) ---
+
+def test_verify_profile_authenticity_no_profile_url_is_no_new_evidence(mcp_enabled):
+    state = {"selected_organization": {"name": "x"}}  # no profile_url
+
+    result, updates = execute_action(
+        _action("verify_profile_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "no_new_evidence"
+    assert updates == {}
+
+
+def test_verify_profile_authenticity_allowed_domain_executes(mcp_enabled):
+    state = {"selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"}}
+
+    result, updates = execute_action(
+        _action("verify_profile_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "executed"
+    assert result.evidence_added == 1
+    assert len(updates["mcp_source_verifications"]) == 1
+    assert updates["mcp_source_verifications"][0]["allowed"] is True
+
+
+def test_verify_profile_authenticity_disallowed_domain_is_no_new_evidence_but_recorded(mcp_enabled):
+    state = {"selected_organization": {"profile_url": "https://evil.example.com/fake-profile"}}
+
+    result, updates = execute_action(
+        _action("verify_profile_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "no_new_evidence"
+    assert len(updates["mcp_source_verifications"]) == 1
+    assert updates["mcp_source_verifications"][0]["allowed"] is False
+
+
+def test_verify_profile_authenticity_when_mcp_disabled_is_failed(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+    monkeypatch.delenv("AURA_MCP_ENABLED", raising=False)
+    get_settings.cache_clear()
+
+    state = {"selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"}}
+    result, updates = execute_action(
+        _action("verify_profile_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "failed"
+    assert updates == {}
+    get_settings.cache_clear()
+
+
+def test_verify_profile_authenticity_appends_to_existing_verifications(mcp_enabled):
+    state = {
+        "selected_organization": {"profile_url": "https://candid.org/profile/53-0196605"},
+        "mcp_source_verifications": [{"url": "https://projects.propublica.org/file1.pdf", "allowed": True}],
+    }
+
+    _result, updates = execute_action(
+        _action("verify_profile_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert len(updates["mcp_source_verifications"]) == 2
+
+
+def test_verify_profile_authenticity_never_crashes_on_gateway_failure(mcp_enabled, monkeypatch):
+    import app.mcp.gateway as gateway_module
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+
+    async def always_fails(*args, **kwargs):
+        raise McpError(ErrorData(code=-1, message="simulated failure"))
+
+    monkeypatch.setattr(gateway_module, "_call_tool_once", always_fails)
+
+    state = {"selected_organization": {"profile_url": "https://www.guidestar.org/profile/53-0196605"}}
+    result, updates = execute_action(
+        _action("verify_profile_authenticity"), state, 1, FakePropublicaClient(), FakeNewsClient()
+    )
+
+    assert result.status == "failed"
     assert updates == {}

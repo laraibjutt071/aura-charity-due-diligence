@@ -18,6 +18,7 @@ InvestigationActionType = Literal[
     "broaden_news_search",
     "verify_identity_context",
     "verify_source_authenticity",  # Phase 11: MCP-backed, added without removing any prior action
+    "verify_profile_authenticity",  # MCP-backed, verifies selected_organization.profile_url instead of a filing document
     "stop",
 ]
 

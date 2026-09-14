@@ -26,6 +26,22 @@ APPROVED_TOOLS: dict[MCPToolName, ToolDescriptor] = {
         input_schema=SourceVerificationInput,
         output_schema=SourceVerificationOutput,
     ),
+    "verify_profile_url": ToolDescriptor(
+        name="verify_profile_url",
+        server_name="aura-local-mcp-server",
+        description=(
+            "Independently verify that an organization's public profile URL already "
+            "present in AURA's own evidence (ProPublica's `profile_url`, which may "
+            "point to Candid/GuideStar) belongs to an approved, SSRF-safe nonprofit-"
+            "data-registry domain. Read-only - performs no data retrieval, only a "
+            "security/provenance check, using its own separate domain allowlist "
+            "(app/mcp/security.py::ALLOWED_PROFILE_DOMAINS)."
+        ),
+        risk="read_only",
+        enabled=True,
+        input_schema=SourceVerificationInput,
+        output_schema=SourceVerificationOutput,
+    ),
 }
 
 

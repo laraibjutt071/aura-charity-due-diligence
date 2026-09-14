@@ -33,6 +33,15 @@ def render_verified_card(
 
     reasons_html = "".join(f"<li>{r}</li>" for r in reasons) or "<li>Matched in the nonprofit registry</li>"
 
+    exemption_status = organization.get("exemption_status") or {}
+    deductibility_display = exemption_status.get("deductibility_status")
+    is_private_foundation = exemption_status.get("is_private_foundation")
+    foundation_type_display = (
+        "Private foundation" if is_private_foundation is True
+        else "Public charity" if is_private_foundation is False
+        else None
+    )
+
     st.markdown(
         f"""
         <div class="aura-card">
@@ -47,6 +56,8 @@ def render_verified_card(
             {_field_row("EIN", organization.get("ein"))}
             {_field_row("Location", location or None)}
             {_field_row("Classification", organization.get("classification"))}
+            {_field_row("Tax-Deductible Contributions", deductibility_display)}
+            {_field_row("Foundation Type", foundation_type_display)}
             <div style="margin-bottom:10px;">
                 <div style="color:var(--aura-text-muted);font-size:0.78rem;
                             text-transform:uppercase;letter-spacing:0.04em;">Identity Confidence</div>

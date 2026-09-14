@@ -144,6 +144,7 @@ def build_evidence_packet(
     """
     org_summary = None
     if organization:
+        exemption_status = organization.get("exemption_status")
         org_summary = {
             "name": organization.get("name"),
             "sub_name": organization.get("sub_name"),
@@ -151,6 +152,11 @@ def build_evidence_packet(
             "state": organization.get("state"),
             "city": organization.get("city"),
             "classification": organization.get("classification"),
+            # IRS EO BMF facts (deepened ProPublica usage, see
+            # app/services/irs_exemption_status.py) - never a health
+            # judgment, purely factual deductibility/foundation status.
+            "tax_deductibility_status": (exemption_status or {}).get("deductibility_status"),
+            "is_private_foundation": (exemption_status or {}).get("is_private_foundation"),
         }
 
     filing_summary = None

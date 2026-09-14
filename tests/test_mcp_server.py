@@ -15,7 +15,7 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-def test_server_lists_exactly_the_approved_tool():
+def test_server_lists_exactly_the_approved_tools():
     async def scenario():
         async with connect_in_memory() as session:
             await session.initialize()
@@ -23,7 +23,7 @@ def test_server_lists_exactly_the_approved_tool():
             return tools.tools
 
     tools = _run(scenario())
-    assert [t.name for t in tools] == ["verify_source_url"]
+    assert {t.name for t in tools} == {"verify_source_url", "verify_profile_url"}
 
 
 def test_server_tool_has_input_schema_exposed():
@@ -114,6 +114,71 @@ def test_server_rejects_invalid_tool_input_shape():
         assert result.isError is True
     except Exception:
         pass  # also acceptable - the protocol layer raised instead
+
+
+def test_server_verifies_allowed_profile_url_guidestar():
+    async def scenario():
+        async with connect_in_memory() as session:
+            await session.initialize()
+            return await session.call_tool(
+                "verify_profile_url",
+                {"url": "https://www.guidestar.org/profile/53-0196605"},
+                read_timeout_seconds=timedelta(seconds=5),
+            )
+
+    result = _run(scenario())
+    assert result.isError is False
+    payload = json.loads(result.content[0].text)
+    assert payload["allowed"] is True
+    assert payload["domain"] == "www.guidestar.org"
+
+
+def test_server_verifies_allowed_profile_url_candid():
+    async def scenario():
+        async with connect_in_memory() as session:
+            await session.initialize()
+            return await session.call_tool(
+                "verify_profile_url",
+                {"url": "https://candid.org/profile/53-0196605"},
+                read_timeout_seconds=timedelta(seconds=5),
+            )
+
+    result = _run(scenario())
+    payload = json.loads(result.content[0].text)
+    assert payload["allowed"] is True
+    assert payload["domain"] == "candid.org"
+
+
+def test_server_profile_tool_rejects_a_domain_not_on_its_own_allowlist():
+    """A domain that IS on verify_source_url's allowlist but not
+    verify_profile_url's own separate one must still be rejected -
+    the two tools' allowlists are independent, never merged."""
+    async def scenario():
+        async with connect_in_memory() as session:
+            await session.initialize()
+            return await session.call_tool(
+                "verify_profile_url",
+                {"url": "https://not-a-real-registry.example.com/profile"},
+                read_timeout_seconds=timedelta(seconds=5),
+            )
+
+    result = _run(scenario())
+    payload = json.loads(result.content[0].text)
+    assert payload["allowed"] is False
+
+
+def test_server_profile_tool_flags_ssrf_attempt():
+    async def scenario():
+        async with connect_in_memory() as session:
+            await session.initialize()
+            return await session.call_tool(
+                "verify_profile_url", {"url": "https://169.254.169.254/latest/meta-data/"},
+                read_timeout_seconds=timedelta(seconds=5),
+            )
+
+    result = _run(scenario())
+    payload = json.loads(result.content[0].text)
+    assert payload["allowed"] is False
 
 
 def test_server_module_exposes_no_shell_or_exec_tool():

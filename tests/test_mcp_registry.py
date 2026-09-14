@@ -32,7 +32,7 @@ def test_disabled_tool_is_rejected(monkeypatch):
 
 
 def test_registry_is_a_closed_hardcoded_set():
-    assert set(APPROVED_TOOLS.keys()) == {"verify_source_url"}
+    assert set(APPROVED_TOOLS.keys()) == {"verify_source_url", "verify_profile_url"}
 
 
 def test_every_registered_tool_has_a_risk_classification():
@@ -55,13 +55,21 @@ def test_tool_schema_is_available_as_json_schema():
 
 def test_public_tool_metadata_excludes_internal_details():
     metadata = list_public_tool_metadata()
-    assert len(metadata) == 1
-    entry = metadata[0]
-    assert set(entry.keys()) == {"name", "description", "risk", "enabled"}
-    # Never leaks the server transport/connection details.
-    assert "server_name" not in entry
-    assert "input_schema" not in entry
-    assert "output_schema" not in entry
+    assert len(metadata) == 2
+    for entry in metadata:
+        assert set(entry.keys()) == {"name", "description", "risk", "enabled"}
+        # Never leaks the server transport/connection details.
+        assert "server_name" not in entry
+        assert "input_schema" not in entry
+        assert "output_schema" not in entry
+
+
+def test_approved_profile_tool_is_accepted():
+    descriptor = get_tool_descriptor("verify_profile_url")
+    assert descriptor is not None
+    assert descriptor.name == "verify_profile_url"
+    assert descriptor.input_schema is SourceVerificationInput
+    assert descriptor.output_schema is SourceVerificationOutput
 
 
 def test_public_tool_metadata_reflects_actual_registry():
