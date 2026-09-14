@@ -573,8 +573,8 @@ still pass unmodified).
 
 ## Git Commit
 
-Commit hash recorded after the commit below is created (see final
-response for the exact hash) — the commit contains exactly the files
-listed above, `git status` was clean of any `.env`, secret, or
-unexpected file immediately before staging (see "Final Security Check"
-below, performed via direct `grep`/`ls`, not assumed).
+`38dc65a` — "feat: production harden AURA for final release" (38 files
+changed, 2682 insertions, 28 deletions). `git status` was clean of any
+`.env`, secret, or unexpected file both immediately before staging (see
+"Security Audit") and immediately after this commit — confirmed via
+`git status --short` returning empty.
