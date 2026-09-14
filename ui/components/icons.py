@@ -38,6 +38,11 @@ _ICONS: dict[str, str] = {
     "check-circle": '<path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>',
     "wrench-screwdriver": '<path stroke-linecap="round" stroke-linejoin="round" d="M14.5 6.5a3.5 3.5 0 01-4.44 3.37L5 15l1 1-1 1-1-1-1 1-2-2 1-1-1-1 1-1 1 1 5.13-5.06A3.5 3.5 0 0117.5 4l-2.6 2.6.6 2 2 .6L20 6.5"/>',
     "document-magnifying-glass": '<path stroke-linecap="round" stroke-linejoin="round" d="M9 20.5H6a1.5 1.5 0 01-1.5-1.5V5a1.5 1.5 0 011.5-1.5h7l4.5 4.5v3"/><path stroke-linecap="round" stroke-linejoin="round" d="M12.5 3.5V8h4"/><path stroke-linecap="round" stroke-linejoin="round" d="M18 20.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM21 21.5l-1.5-1.5"/>',
+    "exclamation-triangle": '<path stroke-linecap="round" stroke-linejoin="round" d="M10.29 3.86L1.82 18a1.5 1.5 0 001.3 2.25h17.76a1.5 1.5 0 001.3-2.25L13.71 3.86a1.5 1.5 0 00-2.42 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4M12 16.5h.01"/>',
+    "x-mark": '<path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12M18 6L6 18"/>',
+    "no-symbol": '<path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18z"/><path stroke-linecap="round" stroke-linejoin="round" d="M5.6 5.6l12.8 12.8"/>',
+    "book-open": '<path stroke-linecap="round" stroke-linejoin="round" d="M12 6.5c-1.5-1.2-4-2-6.5-2A1.5 1.5 0 004 6v11a1 1 0 001.4.9c1.9-.9 4.4-.4 6.6 1.1V6.5z"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.5c1.5-1.2 4-2 6.5-2A1.5 1.5 0 0120 6v11a1 1 0 01-1.4.9c-1.9-.9-4.4-.4-6.6 1.1V6.5z"/>',
+    "check": '<path stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7"/>',
 }
 
 

@@ -88,9 +88,9 @@ def render_evidence_catalog(evidence_catalog: Optional[list[dict]]) -> None:
 
     if not evidence_catalog:
         st.markdown(
-            """
+            f"""
             <div class="aura-card aura-empty-state">
-                <div class="aura-empty-icon">📚</div>
+                <div class="aura-empty-icon">{icon_svg("book-open", size=34, stroke_width=1.5)}</div>
                 <div class="aura-empty-title">No evidence catalog is available</div>
                 <div>This investigation did not reach the point of building a citable evidence catalog.</div>
             </div>

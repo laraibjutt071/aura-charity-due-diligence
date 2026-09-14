@@ -10,6 +10,7 @@ from typing import Optional
 import streamlit as st
 
 from ui.components.evidence_badge import evidence_badge_html
+from ui.components.icons import icon_svg
 
 FRESHNESS_LABEL = {
     "recent": "Recent",
@@ -47,9 +48,9 @@ def render_filing_card(
         f"""
         <div class="aura-card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-                <div style="color:var(--aura-success);font-size:0.78rem;font-weight:700;
+                <div style="display:flex;align-items:center;gap:6px;color:var(--aura-success);font-size:0.78rem;font-weight:700;
                             letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                    ✓ Form 990 Evidence
+                    {icon_svg("check", size=14, stroke_width=2.4)} Form 990 Evidence
                 </div>
                 {badge_html}
             </div>

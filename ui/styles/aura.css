@@ -267,6 +267,44 @@ div.stButton > button:focus-visible,
   outline-offset: 2px;
 }
 
+/* ---- Result tabs (Identity / Filing / Financial / News / Critic /
+   Timeline / Catalog / Verdict) - Streamlit's own BaseWeb tab widget,
+   restyled to match AURA's motion system: a sliding underline instead
+   of a static one, and a fade+rise for whichever panel is active. Only
+   cosmetic - tab switching itself is still Streamlit's own client-side
+   state, never a rerun, so this can never trigger backend work. */
+button[data-baseweb="tab"] {
+  transition: color var(--aura-motion-base) ease;
+}
+
+button[data-baseweb="tab"]:hover {
+  color: var(--aura-text-primary) !important;
+}
+
+div[data-baseweb="tab-highlight"] {
+  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2)) !important;
+  transition: left var(--aura-motion-base) var(--aura-ease), width var(--aura-motion-base) var(--aura-ease) !important;
+}
+
+div[data-baseweb="tab-panel"] {
+  animation: aura-fade-in var(--aura-motion-base) var(--aura-ease) both;
+}
+
+/* ---- Expanders (Preview prompt, raw evidence, etc.) - a subtle lift
+   on hover so they read as interactive, and a smooth reveal for their
+   content, matching every other collapsible surface in this app. */
+div[data-testid="stExpander"] {
+  transition: border-color var(--aura-motion-base) ease;
+}
+
+div[data-testid="stExpander"] summary:hover {
+  color: var(--aura-accent) !important;
+}
+
+div[data-testid="stExpanderDetails"] {
+  animation: aura-fade-in var(--aura-motion-fast) var(--aura-ease) both;
+}
+
 .stTextInput input {
   transition: border-color var(--aura-motion-base) ease, box-shadow var(--aura-motion-base) ease;
 }
@@ -501,10 +539,28 @@ div.stButton > button:focus-visible,
 .aura-pipeline-node {
   display: flex;
   align-items: center;
-  gap: var(--aura-space-3);
+  flex-wrap: wrap;
+  gap: var(--aura-space-2) var(--aura-space-3);
   position: relative;
-  padding: 10px 0;
+  padding: 10px 12px;
+  border-radius: var(--aura-radius-md);
+  transition: background var(--aura-motion-base) ease;
+  animation: aura-fade-in var(--aura-motion-slow) var(--aura-ease) both;
 }
+
+.aura-pipeline-node:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+/* Sequential entrance - each of the 7 real pipeline stages reveals
+   slightly after the last, capped well under a second end to end. */
+.aura-pipeline-node:nth-child(1) { animation-delay: 0.02s; }
+.aura-pipeline-node:nth-child(3) { animation-delay: 0.06s; }
+.aura-pipeline-node:nth-child(5) { animation-delay: 0.10s; }
+.aura-pipeline-node:nth-child(7) { animation-delay: 0.14s; }
+.aura-pipeline-node:nth-child(9) { animation-delay: 0.18s; }
+.aura-pipeline-node:nth-child(11) { animation-delay: 0.22s; }
+.aura-pipeline-node:nth-child(13) { animation-delay: 0.26s; }
 
 .aura-pipeline-connector {
   width: 2px;
@@ -564,7 +620,7 @@ div.stButton > button:focus-visible,
 }
 
 .aura-pipeline-label {
-  flex: 1;
+  flex: 1 1 140px;
   font-size: 0.92rem;
   color: var(--aura-text-secondary);
 }
@@ -576,11 +632,31 @@ div.stButton > button:focus-visible,
 }
 
 .aura-pipeline-status {
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--aura-text-muted);
+  padding: 3px 10px;
+  border-radius: var(--aura-radius-pill);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.aura-pipeline-status.aura-step-status-done {
+  background: rgba(74, 222, 128, 0.1);
+  border-color: rgba(74, 222, 128, 0.25);
+}
+
+.aura-pipeline-status.aura-step-status-needs {
+  background: rgba(251, 191, 36, 0.1);
+  border-color: rgba(251, 191, 36, 0.25);
+}
+
+.aura-pipeline-status.aura-step-status-unavailable {
+  background: rgba(248, 113, 113, 0.1);
+  border-color: rgba(248, 113, 113, 0.25);
 }
 
 @keyframes aura-check-reveal {
@@ -790,14 +866,24 @@ input[placeholder="Search prompts..."]:focus {
 @media (max-width: 768px) {
   .aura-hero { padding: 28px 16px 16px 16px; }
   .aura-hero-mark { font-size: 2rem; }
+  .aura-hero-mark-row { gap: 8px; }
+  .aura-hero-icon svg { width: 30px; height: 30px; }
   .aura-hero-tagline { font-size: 1.1rem; }
   .aura-card { padding: 16px; }
   .aura-pipeline-label { font-size: 0.85rem; }
+  .aura-pipeline-node { padding: 8px 4px; }
   div[data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
 }
 
 @media (max-width: 480px) {
   .aura-hero-mark { font-size: 1.7rem; }
   .aura-hero-tagline { font-size: 1rem; }
+  .aura-hero-sub { font-size: 0.85rem; }
   .aura-prompt-toolbar { flex-direction: column; align-items: stretch; }
+  .aura-prompt-card-icon { width: 32px; height: 32px; }
+  /* The pipeline's fixed-position status pill would otherwise crowd
+     against a long stage label on very narrow phones - let it drop to
+     its own line under the label instead of shrinking either one. */
+  .aura-pipeline-node { align-items: flex-start; }
+  .aura-pipeline-status { margin-left: calc(28px + var(--aura-space-3)); }
 }

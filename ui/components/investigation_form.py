@@ -10,11 +10,13 @@ request to start a new investigation.
 """
 import streamlit as st
 
+from ui.components.icons import icon_svg
+
 
 def render_investigation_form() -> str | None:
     st.markdown('<div class="aura-card aura-input-card">', unsafe_allow_html=True)
     st.markdown(
-        '<div class="aura-input-label">🔎 What charity would you like to investigate?</div>'
+        f'<div class="aura-input-label">{icon_svg("magnifying-glass", size=17)} What charity would you like to investigate?</div>'
         '<div class="aura-input-help">Search by charity name, EIN, or an investigation prompt from '
         "the library above.</div>",
         unsafe_allow_html=True,

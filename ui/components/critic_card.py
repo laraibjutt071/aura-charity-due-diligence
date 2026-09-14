@@ -8,6 +8,8 @@ structured, schema-validated, hallucination-checked assessment.
 """
 import streamlit as st
 
+from ui.components.icons import icon_svg
+
 EVIDENCE_STATUS_LABEL = {
     "sufficient": "Sufficient",
     "needs_more_evidence": "Needs More Evidence",
@@ -59,9 +61,9 @@ def render_critic_card(assessment: dict) -> None:
     st.markdown(
         f"""
         <div class="aura-card">
-            <div style="color:var(--aura-text-muted);font-size:0.78rem;font-weight:700;
+            <div style="display:flex;align-items:center;gap:6px;color:var(--aura-text-muted);font-size:0.78rem;font-weight:700;
                         letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                🧠 Evidence Assessment
+                {icon_svg("sparkles", size=14, stroke_width=2)} Evidence Assessment
             </div>
             <div style="font-size:1.4rem;font-weight:700;color:{status_color};margin-bottom:14px;">
                 {status_label}
@@ -111,9 +113,9 @@ def render_conflicting_evidence(assessment: dict) -> None:
     st.markdown(
         f"""
         <div class="aura-card" style="border-color: rgba(251, 191, 36, 0.35);">
-            <div style="color:var(--aura-warning);font-size:0.78rem;font-weight:700;
+            <div style="display:flex;align-items:center;gap:6px;color:var(--aura-warning);font-size:0.78rem;font-weight:700;
                         letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                ⚠ Conflicting Evidence
+                {icon_svg("exclamation-triangle", size=14, stroke_width=2.2)} Conflicting Evidence
             </div>
             <ul style="margin:0;padding-left:20px;color:var(--aura-text-secondary);font-size:0.9rem;">{items}</ul>
         </div>

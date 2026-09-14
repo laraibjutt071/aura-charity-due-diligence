@@ -10,6 +10,7 @@ from typing import Optional
 
 import streamlit as st
 
+from ui.components.icons import icon_svg
 from ui.components.news_card import render_news_card
 
 
@@ -40,9 +41,9 @@ def render_news_evidence_list(evidence: list[dict], evidence_catalog: Optional[l
 
 def render_news_no_results() -> None:
     st.markdown(
-        """
+        f"""
         <div class="aura-card aura-empty-state">
-            <div class="aura-empty-icon">📰</div>
+            <div class="aura-empty-icon">{icon_svg("newspaper", size=34, stroke_width=1.5)}</div>
             <div class="aura-empty-title">No relevant recent news found</div>
             <div>
                 AURA searched the configured news sources for the selected time window.<br>

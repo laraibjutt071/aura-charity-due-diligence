@@ -7,6 +7,8 @@ or "verdict" anywhere in this file - Phase 8 is not implemented yet.
 """
 import streamlit as st
 
+from ui.components.icons import icon_svg
+
 ACTION_LABEL = {
     "fetch_additional_filing": "Fetch Additional Filing",
     "search_recent_news": "Retry News Search",
@@ -80,9 +82,9 @@ def render_investigation_summary(state: dict) -> None:
     st.markdown(
         f"""
         <div class="aura-card">
-            <div style="color:var(--aura-text-muted);font-size:0.78rem;font-weight:700;
+            <div style="display:flex;align-items:center;gap:6px;color:var(--aura-text-muted);font-size:0.78rem;font-weight:700;
                         letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                🔁 Investigation Loop Outcome
+                {icon_svg("arrow-path", size=14, stroke_width=2)} Investigation Loop Outcome
             </div>
             <div style="font-size:1.15rem;font-weight:700;color:var(--aura-text-primary);margin-bottom:6px;">
                 {summary_label}

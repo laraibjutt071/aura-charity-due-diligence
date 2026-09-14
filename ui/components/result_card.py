@@ -9,6 +9,7 @@ from typing import Optional
 import streamlit as st
 
 from ui.components.evidence_badge import evidence_badge_html
+from ui.components.icons import icon_svg
 
 CONFIDENCE_COLOR = {"HIGH": "var(--aura-success)", "MEDIUM": "var(--aura-warning)", "LOW": "var(--aura-danger)"}
 
@@ -46,9 +47,9 @@ def render_verified_card(
         f"""
         <div class="aura-card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-                <div style="color:var(--aura-success);font-size:0.78rem;font-weight:700;
+                <div style="display:flex;align-items:center;gap:6px;color:var(--aura-success);font-size:0.78rem;font-weight:700;
                             letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                    ✓ Verified Organization
+                    {icon_svg("check", size=14, stroke_width=2.4)} Verified Organization
                 </div>
                 {badge_html}
             </div>
@@ -89,11 +90,11 @@ def _render_source(source: Optional[str], profile_url: Optional[str]) -> None:
 
 def render_ambiguous_candidates(candidates: list[dict]) -> Optional[dict]:
     st.markdown(
-        """
+        f"""
         <div class="aura-card">
-            <div style="color:var(--aura-warning);font-size:0.78rem;font-weight:700;
+            <div style="display:flex;align-items:center;gap:6px;color:var(--aura-warning);font-size:0.78rem;font-weight:700;
                         letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                ⚠ Multiple Possible Matches
+                {icon_svg("exclamation-triangle", size=14, stroke_width=2.2)} Multiple Possible Matches
             </div>
             <div>Several organizations may match your request. Please select one.</div>
         </div>
@@ -127,9 +128,9 @@ def render_ambiguous_candidates(candidates: list[dict]) -> Optional[dict]:
 
 def render_not_found() -> None:
     st.markdown(
-        """
+        f"""
         <div class="aura-card aura-empty-state">
-            <div class="aura-empty-icon">🚫</div>
+            <div class="aura-empty-icon">{icon_svg("no-symbol", size=34, stroke_width=1.5)}</div>
             <div class="aura-empty-title">No matching organization was found in the searched registry.</div>
             <div>Try refining the charity name, adding a state, or providing its EIN if you know it.</div>
         </div>

@@ -8,6 +8,8 @@ to see a spurious 429. This fixture makes every test start from a clean
 rate-limit slate, which is also exactly what a real deployment gets on
 each fresh process start.
 """
+import os
+
 import pytest
 
 from app.core.config import Settings
@@ -21,6 +23,30 @@ def _reset_rate_limit_state():
     reset_rate_limit_state(app)
     yield
     reset_rate_limit_state(app)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _default_anthropic_api_key_for_tests_that_dont_manage_it():
+    """A number of tests (e.g. `test_graph.py`, most of
+    `test_investigation_loop.py`) build a graph with a fully faked
+    `llm_provider` and never call Claude for real, but the graph's
+    tracing wrapper (`app/observability/tracing.py`) still calls
+    `get_settings()` on every node - which requires SOME
+    `ANTHROPIC_API_KEY` to be present, purely for config validation, not
+    because it is ever used to make a real call in those tests. These
+    tests never set the key themselves, so before `.env` was excluded
+    from test runs (see `_isolate_settings_from_the_real_env_file`
+    below) they were incidentally relying on a real developer's local
+    `.env` to supply one. This session-wide default restores that
+    always-present behavior with an obviously-fake key instead, so the
+    suite's correctness no longer depends on what happens to exist in a
+    contributor's `.env`. Tests that specifically exercise the
+    missing-key path (`test_missing_api_key_raises_clear_error`) still
+    work: `monkeypatch.delenv(...)` removes it for that one test and
+    monkeypatch's own teardown restores this default afterwards."""
+    os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-test-default-key")
+    yield
+    os.environ.pop("ANTHROPIC_API_KEY", None)
 
 
 @pytest.fixture(autouse=True, scope="session")
