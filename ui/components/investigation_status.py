@@ -16,6 +16,8 @@ from typing import Optional
 
 import streamlit as st
 
+from ui.components.icons import STAGE_ICON, icon_svg
+
 STAGES = [
     "Identity",
     "Filing Intelligence",
@@ -38,19 +40,6 @@ _DOT_CLASS = {
     "completed": "done",
     "needs_investigation": "needs",
     "unavailable": "unavailable",
-}
-
-# Phase 13: the same seven stages get a small icon and a distinct
-# "pipeline" node style - purely presentational, keyed off the exact
-# same `STAGES` list and `compute_stage_statuses()` output as before.
-_STAGE_ICON = {
-    "Identity": "🪪",
-    "Filing Intelligence": "📄",
-    "Financial Analysis": "📊",
-    "News Investigation": "📰",
-    "Evidence Critic": "🧠",
-    "Investigation Loop": "🔁",
-    "Final Assessment": "🏁",
 }
 
 _PIPELINE_DOT_CLASS = {
@@ -197,7 +186,7 @@ def render_investigation_status(state: Optional[dict]) -> None:
     for index, (stage_name, status) in enumerate(stages):
         dot_class = _PIPELINE_DOT_CLASS.get(status, "pending")
         label = STATUS_LABEL.get(status, status)
-        icon = _STAGE_ICON.get(stage_name, "•")
+        icon = icon_svg(STAGE_ICON.get(stage_name, "sparkles"), size=15, stroke_width=1.9)
 
         if index > 0:
             prev_done = stages[index - 1][1] in ("completed", "needs_investigation", "unavailable")

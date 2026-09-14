@@ -18,6 +18,7 @@ import streamlit as st
 
 from app.schemas.prompt_library import CHARITY_PLACEHOLDER_TOKEN, PromptTemplate
 from app.services.prompt_library import list_categories, search_prompts
+from ui.components.icons import CATEGORY_ICON, icon_svg
 
 _CHARITY_DISPLAY_PLACEHOLDER = "[charity name]"
 
@@ -30,12 +31,13 @@ def _resolved_template(template: str) -> str:
 
 
 def _prompt_card(prompt: PromptTemplate) -> None:
-    icon = prompt.icon or "📝"
+    icon_name = CATEGORY_ICON.get(prompt.category, "sparkles")
     tags_html = "".join(f'<span class="aura-prompt-tag">{t}</span>' for t in prompt.tags)
     st.markdown(
         f"""
         <div class="aura-card aura-card-hoverable aura-prompt-card" style="margin-top:0;">
-            <div class="aura-prompt-card-title">{icon} {prompt.title}</div>
+            <div class="aura-prompt-card-icon">{icon_svg(icon_name, size=18, stroke_width=1.8)}</div>
+            <div class="aura-prompt-card-title">{prompt.title}</div>
             <div class="aura-prompt-card-desc">{prompt.description}</div>
             <div class="aura-prompt-tags">{tags_html}</div>
         </div>
@@ -84,6 +86,10 @@ def render_prompt_library() -> None:
 
     search_col, category_col = st.columns([2, 1])
     with search_col:
+        # Styled by ui/styles/aura.css's `input[placeholder="Search
+        # prompts..."]` rule (a Google-omnibox-style pill with a leading
+        # search icon) - see that rule's comment for why this is keyed
+        # off the placeholder text rather than a wrapper div.
         query = st.text_input(
             "Search prompts",
             key="aura_prompt_search",

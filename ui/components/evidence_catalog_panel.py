@@ -10,6 +10,8 @@ from typing import Optional
 
 import streamlit as st
 
+from ui.components.icons import icon_svg
+
 GROUP_LABEL = {
     "organization": "Organization",
     "filing": "Filing",
@@ -18,10 +20,12 @@ GROUP_LABEL = {
     "critic_assessment": "Evidence Assessment",
     "investigation_action": "Investigation Actions",
     "source_verification": "Tool Integrations (MCP)",
+    "tax_exemption_status": "IRS Tax-Exemption Status",
 }
 
 GROUP_ORDER = [
     "organization",
+    "tax_exemption_status",
     "filing",
     "financial_metric",
     "news",
@@ -34,13 +38,14 @@ GROUP_ORDER = [
 # keyed off the exact same `evidence_type` field every other part of the
 # evidence catalog already reads (app/services/evidence_catalog.py).
 _TYPE_ICON = {
-    "organization": "🪪",
-    "filing": "📄",
-    "financial_metric": "📊",
-    "news": "📰",
-    "critic_assessment": "🧠",
-    "investigation_action": "🔁",
-    "source_verification": "🛠️",
+    "organization": "identification",
+    "filing": "document-text",
+    "financial_metric": "chart-bar",
+    "news": "newspaper",
+    "critic_assessment": "sparkles",
+    "investigation_action": "arrow-path",
+    "source_verification": "wrench-screwdriver",
+    "tax_exemption_status": "clipboard-check",
 }
 
 
@@ -57,7 +62,7 @@ def _entry_card(entry: dict) -> str:
         if entry.get("date")
         else ""
     )
-    icon = _TYPE_ICON.get(entry.get("evidence_type"), "📌")
+    icon = icon_svg(_TYPE_ICON.get(entry.get("evidence_type"), "sparkles"), size=16, stroke_width=1.8)
     return f"""
         <div class="aura-card aura-evidence-card" style="padding:16px;margin-top:8px;">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">

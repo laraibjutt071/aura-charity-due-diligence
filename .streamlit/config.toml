@@ -1,0 +1,21 @@
+# AURA's dark theme, matching ui/styles/aura.css's own color tokens.
+#
+# Without this file, Streamlit renders its NATIVE widget chrome (text
+# inputs, selectboxes, buttons, sliders, tabs) in its own default light
+# theme regardless of AURA's custom CSS - `aura.css` only restyles
+# AURA's own `aura-*` markup and a handful of specifically-targeted
+# Streamlit selectors, it was never trying to (and cannot cleanly)
+# override every native widget's internal light-theme styling with CSS
+# alone. Declaring the theme here is the correct, supported way to make
+# every native widget dark by default, so AURA's custom CSS only has to
+# add polish on top - not fight Streamlit's own light-theme defaults.
+[theme]
+base = "dark"
+primaryColor = "#6d8bff"
+backgroundColor = "#0a0c12"
+secondaryBackgroundColor = "#12161f"
+textColor = "#edeff7"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
