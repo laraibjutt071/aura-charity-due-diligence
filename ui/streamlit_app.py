@@ -66,6 +66,7 @@ from ui.components.investigation_card import (  # noqa: E402
 from ui.components.investigation_form import render_investigation_form  # noqa: E402
 from ui.components.investigation_status import render_investigation_status  # noqa: E402
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
+from ui.components.prompt_library import apply_pending_prompt, render_prompt_library  # noqa: E402
 from ui.components.news_timeline import (  # noqa: E402
     render_news_evidence_list,
     render_news_no_results,
@@ -550,6 +551,15 @@ def main() -> None:
     if "investigation_result" not in st.session_state:
         st.session_state.investigation_result = None
 
+    # Phase 13: the Prompt Library only ever stages text into the same
+    # `aura_query_input` the form below owns - `apply_pending_prompt()`
+    # must run before `render_investigation_form()` instantiates that
+    # widget this rerun (Streamlit's own rule for pre-populating a
+    # widget from a different widget's callback). Neither call can
+    # invoke the graph: render_prompt_library()'s buttons only write to
+    # st.session_state, never call run_investigation().
+    apply_pending_prompt()
+    render_prompt_library()
     query = render_investigation_form()
 
     # This is the ONLY place the graph is ever invoked. `query` is

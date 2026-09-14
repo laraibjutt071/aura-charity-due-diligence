@@ -17,6 +17,7 @@ GROUP_LABEL = {
     "news": "News",
     "critic_assessment": "Evidence Assessment",
     "investigation_action": "Investigation Actions",
+    "source_verification": "Tool Integrations (MCP)",
 }
 
 GROUP_ORDER = [
@@ -26,7 +27,21 @@ GROUP_ORDER = [
     "news",
     "critic_assessment",
     "investigation_action",
+    "source_verification",
 ]
+
+# Phase 13: a small source icon per evidence type - purely cosmetic,
+# keyed off the exact same `evidence_type` field every other part of the
+# evidence catalog already reads (app/services/evidence_catalog.py).
+_TYPE_ICON = {
+    "organization": "🪪",
+    "filing": "📄",
+    "financial_metric": "📊",
+    "news": "📰",
+    "critic_assessment": "🧠",
+    "investigation_action": "🔁",
+    "source_verification": "🛠️",
+}
 
 
 def _entry_card(entry: dict) -> str:
@@ -42,10 +57,11 @@ def _entry_card(entry: dict) -> str:
         if entry.get("date")
         else ""
     )
+    icon = _TYPE_ICON.get(entry.get("evidence_type"), "📌")
     return f"""
-        <div class="aura-card" style="padding:16px;margin-top:8px;">
+        <div class="aura-card aura-evidence-card" style="padding:16px;margin-top:8px;">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-                <div style="font-weight:700;color:var(--aura-text-primary);font-size:0.95rem;">{entry.get("title", "Untitled")}</div>
+                <div style="font-weight:700;color:var(--aura-text-primary);font-size:0.95rem;">{icon} {entry.get("title", "Untitled")}</div>
                 <span class="aura-evidence-badge">{entry["evidence_id"]}</span>
             </div>
             <div style="color:var(--aura-text-secondary);font-size:0.85rem;margin-top:6px;">{entry.get("summary", "")}</div>

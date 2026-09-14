@@ -11,7 +11,7 @@ filing/financial data, calculate health metrics deterministically, search for
 news risk signals, critique the evidence it gathers, and produce a
 confidence-aware verdict.
 
-## Phase 1-11 Scope
+## Phase 1-13 Scope
 
 **Phase 1** built the foundation: project structure, configuration, FastAPI,
 Streamlit shell, Anthropic Claude integration, a minimal LangGraph, logging,
@@ -306,15 +306,17 @@ app/
   mcp/server.py                 AURA's own local MCP server (one tool: verify_source_url) (Phase 11)
   mcp/client.py                  In-memory + stdio-subprocess MCP client transports (Phase 11)
   mcp/gateway.py                 MCPGateway.execute() - the one controlled entry point (Phase 11)
+  schemas/prompt_library.py   PromptTemplate schema, closed PromptCategory literal (Phase 13)
+  services/prompt_library.py  Static PROMPT_LIBRARY data + list_categories()/search_prompts() (Phase 13)
 ui/
-  streamlit_app.py            Streamlit dashboard entrypoint (Phase 9)
-  components/                 Header, investigation form, empty state,
-                               investigation status panel, result card, filing card,
+  streamlit_app.py            Streamlit dashboard entrypoint (Phase 9), prompt library wired in (Phase 13)
+  components/                 Header/hero, investigation form, prompt library, empty state,
+                               investigation status/pipeline, result card, filing card,
                                evidence dashboard, metrics dashboard, filing history,
                                news card, news timeline, critic card, investigation card,
                                verdict card, evidence catalog panel, evidence badge,
                                error states
-  styles/aura.css             AURA design system
+  styles/aura.css             AURA design system (Phase 1 foundation, Phase 13 motion/hero/prompt-library extension)
 tests/                        pytest suite
 Dockerfile / docker-compose.yml
 ```
@@ -1201,6 +1203,16 @@ donor-journey test, performance smoke tests, and audit-trail logging
 tests — see `PHASE_12_REPORT.md` "New Tests" for the exact count and
 category breakdown.
 
+Phase 13 added prompt-library schema/service/search tests, prompt-
+injection security tests scoped to the library's own attack surface,
+`AppTest`-driven UI behavior tests (search, category filtering, prompt
+selection, custom text), static CSS design-system assertions (reduced
+motion, no unjustified infinite animations, no confetti), component
+render checks (allegation neutrality, "not calculable" never becomes
+`0`, honest empty/error states), and one comprehensive refresh-safety
+test exercising every new surface against the real compiled graph — see
+`PHASE_13_REPORT.md` "New Tests".
+
 **Quality checks** (not run by `pytest`, see `requirements-dev.txt`):
 
 ```bash
@@ -1302,8 +1314,90 @@ LangSmith cloud trace, and a full network-based `pip-audit` scan were
 similarly not verifiable in this sandboxed environment and are reported
 as SKIPPED, never fabricated as PASS — see `PHASE_12_REPORT.md`.
 
+## Phase 13: Premium UI, Prompt Library & Motion Design
+
+A presentation-quality pass over the Phase 1-12 dashboard - **visual and
+UX only**: no backend behavior, safety gate, evidence rule, or API
+contract changed. See [`UI_GUIDE.md`](UI_GUIDE.md) for the full design
+system and [`PHASE_13_REPORT.md`](PHASE_13_REPORT.md) for verification.
+
+**Premium dashboard.** `ui/styles/aura.css` grew from a Phase 1 dark
+glass-panel foundation into a full token system (spacing scale, motion
+durations, an extra `--aura-info` role) layered on top of - never
+replacing - the original palette. A new hero (`ui/components/header.py`)
+carries the "Investigate before you donate." tagline with a single,
+one-shot animated underline and a slow, subtle background drift - not a
+looping attention-grabber, and fully inert under `prefers-reduced-motion`.
+
+**Motion system.** Every animation answers "why does this help the
+user": a one-shot fade/scale-in on the verdict card (with a
+verdict-colored glow, never confetti - this is due diligence, not a
+reward), a checkmark-reveal on a pipeline stage the moment it completes,
+a staggered reveal (capped at 6 cards, ~50ms apart) for reason/evidence
+cards, and hover elevation on inspectable cards (news, evidence catalog,
+prompt library). The one intentionally-looping animation
+(`.aura-pipeline-dot.active`'s pulse) is reserved for a genuinely
+in-progress state and is never applied to a finished result -
+`tests/test_ui_css_design_system.py` asserts every `infinite` CSS
+animation in the stylesheet is one of exactly two reviewed exceptions.
+
+**Investigation pipeline.** `ui/components/investigation_status.py`'s
+Phase 9 `compute_stage_statuses()` (pure, untouched) now renders as a
+connected pipeline with per-stage icons and connector lines instead of a
+flat list - still driven by nothing but real LangGraph state, and it
+never draws a stage as "in progress" once an investigation has actually
+finished (an early, legitimate stopping point like an ambiguous identity
+stays a calm "pending," not a fake still-pulsing node).
+
+**Prompt Library** (`app/schemas/prompt_library.py`,
+`app/services/prompt_library.py`, `ui/components/prompt_library.py`) - a
+searchable, category-filterable set of 18 reusable investigation
+templates across all 9 categories the Phase 13 spec named (Charity
+Investigation, Financial Analysis, Transparency Check, News &
+Reputation, Governance, Filing Analysis, Evidence Review, Donation Due
+Diligence, Custom Investigation). Selecting "Use this prompt" only ever
+stages text into the exact same `aura_query_input` field a manually-typed
+charity name already uses - it never calls the graph, an LLM, or any
+external service, and a template's `{charity}` placeholder always
+renders as a visibly-editable `[charity name]` marker, never a silently
+invented real organization. A template is held to the identical
+500-character bound as `IdentifyRequest.query` and is structurally
+incapable of selecting an MCP tool, altering a system prompt, or
+bypassing any existing validation - it can only ever become the same
+free-text `user_query` a typed request already is (see
+`app/services/prompt_library.py`'s module docstring for the full
+argument, and `tests/test_prompt_library_security.py` for adversarial
+verification).
+
+**Evidence, financial, and news presentation.** Evidence-catalog and
+news cards gained a subtle hover elevation and a real per-type icon
+(including a new group for Phase 11's MCP `source_verification`
+entries, previously ungrouped); a `not_calculable` financial metric now
+shows an explanatory tooltip alongside its existing "Not calculable"
+text - still never a fabricated `0`; an allegation keeps its neutral
+amber "Reported allegation" badge, never the red styling used for actual
+failures; and verdict limitations render as a calm, amber-accented
+"Evidence Limitations" card - a design feature communicating honest
+uncertainty, not an error state.
+
+**Accessibility & responsiveness.** Every button/input gained a visible
+`:focus-visible` ring for keyboard navigation; `@media (prefers-reduced-motion: reduce)`
+zeroes every animation/transition duration site-wide while preserving
+the underlying state change; two responsive breakpoints (768px, 480px)
+stack the hero, pipeline labels, and prompt toolbar for mobile widths.
+
+**Refresh safety, re-verified with the new surfaces added.**
+`tests/test_premium_ui_refresh_safety.py` drives the real compiled graph
+through prompt selection, prompt search, category filtering, tab
+switching, and repeated bare reruns (the strictest available proxy for
+"the user scrolled," since Streamlit has no server-side scroll event to
+test against at all) both before and after one real investigation
+completes - zero additional graph or LLM calls at any point, matching
+every prior phase's own refresh-safety guarantee.
+
 ## Hackathon Materials
 
 - [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md) — a 3-5 minute live demo script matched to the actual implementation.
 - [`SUBMISSION_CHECKLIST.md`](SUBMISSION_CHECKLIST.md) — the hackathon submission checklist.
-- [`PHASE_12_REPORT.md`](PHASE_12_REPORT.md) — this phase's full verification report.
+- [`UI_GUIDE.md`](UI_GUIDE.md) — the Phase 13 design system, motion principles, and prompt library structure.
+- [`PHASE_12_REPORT.md`](PHASE_12_REPORT.md) / [`PHASE_13_REPORT.md`](PHASE_13_REPORT.md) — verification reports.

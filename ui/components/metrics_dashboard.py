@@ -34,18 +34,20 @@ def _format_value(value: Optional[float], unit: str) -> str:
     return f"{value:.2f}"
 
 
-def _tile(metric: dict, evidence_id: Optional[str]) -> str:
+def _tile(metric: dict, evidence_id: Optional[str], stagger_index: int) -> str:
     is_calculated = metric["calculation_status"] == "calculated"
     display = _format_value(metric.get("value"), metric["unit"])
-    muted = "" if is_calculated else "opacity:0.55;"
+    muted = "" if is_calculated else "opacity:0.7;"
     reason_html = (
-        f'<div style="color:var(--aura-text-muted);font-size:0.72rem;margin-top:4px;">{metric["calculation_reason"]}</div>'
+        f'<div style="color:var(--aura-text-muted);font-size:0.72rem;margin-top:4px;" '
+        f'title="{metric["calculation_reason"]}">ⓘ {metric["calculation_reason"]}</div>'
         if not is_calculated and metric.get("calculation_reason")
         else ""
     )
     badge_html = evidence_badge_html(evidence_id)
+    stagger_class = f"aura-stagger-{min(stagger_index + 1, 6)}"
     return f"""
-        <div class="aura-card" style="padding:16px;margin-top:0;{muted}">
+        <div class="aura-card aura-metric-tile {stagger_class}" style="padding:16px;margin-top:0;{muted}">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
                 <div style="color:var(--aura-text-muted);font-size:0.75rem;
                             text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">
@@ -73,7 +75,7 @@ def render_metrics_dashboard(metrics_result: dict, evidence_id: Optional[str] = 
     metrics_by_key = {m["metric"]: m for m in metrics_result.get("metrics", [])}
     ordered = [metrics_by_key[k] for k in _METRIC_ORDER if k in metrics_by_key]
 
-    tiles_html = "".join(_tile(m, evidence_id) for m in ordered)
+    tiles_html = "".join(_tile(m, evidence_id, i) for i, m in enumerate(ordered))
     st.markdown(
         f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">{tiles_html}</div>',
         unsafe_allow_html=True,

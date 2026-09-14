@@ -12,15 +12,20 @@ import streamlit as st
 
 
 def render_investigation_form() -> str | None:
-    st.markdown('<div class="aura-card">', unsafe_allow_html=True)
-    st.markdown("**Start a Due-Diligence Investigation**")
+    st.markdown('<div class="aura-card aura-input-card">', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="aura-input-label">🔎 What charity would you like to investigate?</div>'
+        '<div class="aura-input-help">Search by charity name, EIN, or an investigation prompt from '
+        "the library above.</div>",
+        unsafe_allow_html=True,
+    )
     query = st.text_input(
         "Charity name or EIN",
         key="aura_query_input",
         placeholder='e.g. "American Red Cross" or "53-0196605"',
         label_visibility="collapsed",
     )
-    submitted = st.button("Start Investigation", type="primary", key="aura_start_investigation")
+    submitted = st.button("Investigate Charity →", type="primary", key="aura_start_investigation")
     st.markdown(
         '<div class="aura-chat-hint">AURA verifies the organization, retrieves real Form 990 '
         "evidence, calculates deterministic financial metrics, checks recent news, and produces "
@@ -28,6 +33,13 @@ def render_investigation_form() -> str | None:
         unsafe_allow_html=True,
     )
     st.markdown("</div>", unsafe_allow_html=True)
+
+    if submitted and not (query and query.strip()):
+        st.markdown(
+            '<div class="aura-chat-hint" style="color:var(--aura-warning);">'
+            "Please enter a charity name, EIN, or prompt before starting an investigation.</div>",
+            unsafe_allow_html=True,
+        )
 
     if submitted and query and query.strip():
         return query.strip()

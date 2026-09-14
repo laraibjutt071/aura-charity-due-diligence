@@ -31,11 +31,16 @@ _VERDICT_COLOR = {
 
 
 def render_verdict_card(verdict: dict) -> None:
+    """The single strongest visual moment in the UI (Phase 13 design
+    goal) - a one-shot fade/scale-in reveal with a verdict-colored glow,
+    never a celebratory animation (no confetti, no bounce) regardless of
+    verdict category: this is a due-diligence analysis, not a reward."""
     v = verdict.get("verdict")
     color = _VERDICT_COLOR.get(v, "var(--aura-text-secondary)")
+    glow_class = f"glow-{v}" if v in VERDICT_LABEL else ""
     st.markdown(
         f"""
-        <div class="aura-card">
+        <div class="aura-card aura-verdict-hero {glow_class}">
             <div style="color:var(--aura-text-muted);font-size:0.78rem;font-weight:700;
                         letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
                 AURA Final Assessment
@@ -69,7 +74,7 @@ def _render_reason_group(title: str, items: list[dict], catalog_by_id: dict, acc
     if not items:
         return
     st.markdown(f"**{title}**")
-    for item in items:
+    for index, item in enumerate(items):
         refs = item.get("evidence_refs", [])
         ref_html = ""
         if refs:
@@ -79,9 +84,10 @@ def _render_reason_group(title: str, items: list[dict], catalog_by_id: dict, acc
                 for r in refs
             )
             ref_html = f'<div style="margin-top:6px;">{chips}</div>'
+        stagger_class = f"aura-stagger-{min(index + 1, 6)}"
         st.markdown(
             f"""
-            <div class="aura-card" style="padding:14px;margin-top:8px;border-color:{accent};">
+            <div class="aura-card {stagger_class}" style="padding:14px;margin-top:8px;border-color:{accent};">
                 <div style="color:var(--aura-text-primary);font-size:0.92rem;">{item.get("text", "")}</div>
                 {ref_html}
             </div>
@@ -105,16 +111,19 @@ def render_concerns(verdict: dict, catalog_by_id: dict) -> None:
 
 
 def render_limitations(verdict: dict) -> None:
+    """Uncertainty as a design feature, not an error state (Phase 13
+    design goal) - a calm amber accent, never the danger-red styling
+    used for actual failures elsewhere in this file."""
     limitations = verdict.get("limitations", [])
     if not limitations:
         return
     items = "".join(f"<li>{limitation}</li>" for limitation in limitations)
     st.markdown(
         f"""
-        <div class="aura-card">
-            <div style="color:var(--aura-text-muted);font-size:0.78rem;font-weight:700;
+        <div class="aura-card aura-limitation-card">
+            <div style="color:var(--aura-warning);font-size:0.78rem;font-weight:700;
                         letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">
-                Limitations
+                ◐ Evidence Limitations
             </div>
             <ul style="margin:0;padding-left:20px;color:var(--aura-text-secondary);font-size:0.9rem;">{items}</ul>
         </div>

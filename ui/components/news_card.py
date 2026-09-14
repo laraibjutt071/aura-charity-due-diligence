@@ -78,11 +78,11 @@ def render_news_card(evidence: dict, evidence_id: Optional[str] = None) -> None:
 
     st.markdown(
         f"""
-        <div class="aura-card">
+        <div class="aura-card aura-evidence-card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
                 <span class="aura-badge" style="background:rgba(124,157,255,0.15);color:var(--aura-accent);">{claim_label}</span>
                 <div style="display:flex;align-items:center;gap:8px;">
-                    <span style="color:{status_color};font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;">{status_label}</span>
+                    <span class="aura-claim-badge" style="color:{status_color};">{status_label}</span>
                     {badge_html}
                 </div>
             </div>

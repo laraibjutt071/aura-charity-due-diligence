@@ -1,7 +1,13 @@
-/* AURA design system - Phase 1 foundation.
-   Dark-first, glass-panel aesthetic for a professional AI investigation
-   product. Keep selectors scoped to AURA's own classes (aura-*) so this
-   coexists safely with Streamlit's default DOM. */
+/* AURA design system - Phase 1 foundation, extended in Phase 13 with a
+   premium hero, an animated investigation pipeline, a prompt library,
+   and a consistent spacing/motion system. Dark-first, glass-panel
+   aesthetic for a professional AI investigation product - calm and
+   evidence-first, not a gaming/futuristic UI. Keep selectors scoped to
+   AURA's own classes (aura-*) so this coexists safely with Streamlit's
+   default DOM. Every animation here is either a one-shot entrance/reveal
+   tied to a real state change, or explicitly gated on an in-progress
+   condition (e.g. the active pipeline node) - nothing loops forever to
+   imply work that has already finished. */
 
 :root {
   --aura-bg: #0b0e14;
@@ -16,10 +22,44 @@
   --aura-success: #4ade80;
   --aura-warning: #fbbf24;
   --aura-danger: #f87171;
+  --aura-info: #60a5fa;
+  --aura-radius-xl: 28px;
   --aura-radius-lg: 20px;
   --aura-radius-md: 14px;
   --aura-radius-sm: 8px;
   --aura-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --aura-shadow-lift: 0 14px 40px rgba(0, 0, 0, 0.45);
+
+  /* Phase 13: a small, consistent spacing scale - used by new
+     components below; existing inline styles are untouched. */
+  --aura-space-1: 4px;
+  --aura-space-2: 8px;
+  --aura-space-3: 12px;
+  --aura-space-4: 16px;
+  --aura-space-5: 24px;
+  --aura-space-6: 32px;
+
+  /* Motion durations - kept in the 150-300ms range per the project's
+     own "micro-interaction, not spectacle" rule; longer values are
+     reserved for one-shot reveals that happen once per state change. */
+  --aura-motion-fast: 150ms;
+  --aura-motion-base: 220ms;
+  --aura-motion-slow: 320ms;
+  --aura-motion-reveal: 600ms;
+  --aura-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Respect the user's OS-level motion preference everywhere in this
+   stylesheet: every decorative/entrance animation and hover transition
+   is disabled, while the underlying state change (color, opacity end
+   state) is preserved - see PHASE_13_REPORT.md "Reduced Motion". */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .stApp {
@@ -62,10 +102,22 @@
   backdrop-filter: blur(12px);
   box-shadow: var(--aura-shadow);
   animation: aura-fade-in 0.4s ease-out;
+  transition: border-color var(--aura-motion-base) ease, box-shadow var(--aura-motion-base) ease,
+              transform var(--aura-motion-base) ease;
 }
 
 .aura-card + .aura-card {
   margin-top: 16px;
+}
+
+/* Opt-in subtle hover elevation - applied to cards representing a
+   distinct, inspectable piece of evidence (news, catalog, prompt) so
+   the interface signals "this is something you can look closer at"
+   without every static panel appearing clickable. */
+.aura-card-hoverable:hover {
+  border-color: rgba(124, 157, 255, 0.35);
+  box-shadow: var(--aura-shadow-lift);
+  transform: translateY(-2px);
 }
 
 /* ---- Empty investigation state ---- */
@@ -187,6 +239,36 @@ div.stButton > button:hover {
   box-shadow: 0 6px 18px rgba(124, 157, 255, 0.35);
 }
 
+div.stButton > button:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 8px rgba(124, 157, 255, 0.3);
+}
+
+div.stButton > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Accessible focus rings - keyboard navigation must remain visible for
+   every interactive AURA control, not just the mouse-hover state. */
+div.stButton > button:focus-visible,
+.stTextInput input:focus-visible,
+.stSelectbox div[data-baseweb="select"]:focus-within {
+  outline: 2px solid var(--aura-accent);
+  outline-offset: 2px;
+}
+
+.stTextInput input {
+  transition: border-color var(--aura-motion-base) ease, box-shadow var(--aura-motion-base) ease;
+}
+
+.stTextInput input:focus {
+  border-color: var(--aura-accent) !important;
+  box-shadow: 0 0 0 3px rgba(124, 157, 255, 0.18);
+}
+
 /* ---- Chat input ---- */
 .aura-chat-hint {
   color: var(--aura-text-muted);
@@ -247,4 +329,380 @@ div.stButton > button:hover {
   50% {
     box-shadow: 0 0 0 8px rgba(124, 157, 255, 0.06);
   }
+}
+
+/* ============================================================
+   PHASE 13 - Premium hero, motion system, prompt library, and
+   result-presentation upgrades. Purely additive: every class below is
+   new, nothing above this line was removed, and no existing selector's
+   meaning changed. See UI_GUIDE.md for the full design rationale.
+   ============================================================ */
+
+/* ---- Hero ---- */
+.aura-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--aura-space-2);
+  padding: 40px 24px 20px 24px;
+  text-align: center;
+  overflow: hidden;
+  animation: aura-fade-in var(--aura-motion-reveal) var(--aura-ease);
+}
+
+/* A slow, subtle two-color drift behind the wordmark - never a
+   attention-grabbing rainbow sweep, and fully disabled under
+   prefers-reduced-motion (see the media query above, which zeroes every
+   animation-duration including this one). */
+.aura-hero::before {
+  content: "";
+  position: absolute;
+  inset: -40% -10%;
+  background: radial-gradient(circle at 30% 20%, rgba(124, 157, 255, 0.14), transparent 55%),
+              radial-gradient(circle at 70% 60%, rgba(185, 140, 255, 0.12), transparent 55%);
+  z-index: -1;
+  animation: aura-hero-drift 18s ease-in-out infinite;
+}
+
+.aura-hero-mark {
+  font-size: 2.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.aura-hero-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--aura-text-primary);
+  margin-top: -4px;
+}
+
+.aura-hero-tagline {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--aura-text-primary);
+  max-width: 640px;
+  line-height: 1.35;
+  position: relative;
+  display: inline-block;
+}
+
+/* A single animated underline beneath the tagline - one gentle sweep on
+   load, not a looping decoration. */
+.aura-hero-tagline::after {
+  content: "";
+  display: block;
+  height: 3px;
+  width: 64px;
+  margin: 10px auto 0 auto;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
+  animation: aura-underline-grow var(--aura-motion-reveal) var(--aura-ease) both;
+  animation-delay: 0.15s;
+}
+
+.aura-hero-sub {
+  color: var(--aura-text-secondary);
+  font-size: 0.92rem;
+  max-width: 520px;
+}
+
+.aura-hero-pillrow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--aura-space-2);
+  margin-top: var(--aura-space-2);
+}
+
+.aura-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--aura-text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--aura-surface-border);
+}
+
+@keyframes aura-hero-drift {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(2%, -3%) scale(1.05); }
+}
+
+@keyframes aura-underline-grow {
+  from { width: 0; opacity: 0; }
+  to { width: 64px; opacity: 1; }
+}
+
+/* ---- Investigation input experience ---- */
+.aura-input-card {
+  position: relative;
+}
+
+.aura-input-card .aura-input-label {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--aura-text-primary);
+  margin-bottom: 2px;
+}
+
+.aura-input-card .aura-input-help {
+  color: var(--aura-text-secondary);
+  font-size: 0.85rem;
+  margin-bottom: var(--aura-space-3);
+}
+
+/* ---- Animated investigation pipeline ---- */
+.aura-pipeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.aura-pipeline-node {
+  display: flex;
+  align-items: center;
+  gap: var(--aura-space-3);
+  position: relative;
+  padding: 10px 0;
+}
+
+.aura-pipeline-connector {
+  width: 2px;
+  height: 18px;
+  margin-left: 13px;
+  background: var(--aura-surface-border);
+}
+
+.aura-pipeline-connector.done {
+  background: var(--aura-success);
+  opacity: 0.5;
+}
+
+.aura-pipeline-dot {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1.5px solid var(--aura-surface-border);
+  color: var(--aura-text-muted);
+  transition: all var(--aura-motion-base) ease;
+}
+
+.aura-pipeline-dot.pending {
+  color: var(--aura-text-muted);
+}
+
+.aura-pipeline-dot.active {
+  border-color: var(--aura-accent);
+  color: var(--aura-accent);
+  animation: aura-pulse 1.6s ease-in-out infinite;
+}
+
+.aura-pipeline-dot.complete {
+  background: rgba(74, 222, 128, 0.15);
+  border-color: var(--aura-success);
+  color: var(--aura-success);
+  animation: aura-check-reveal var(--aura-motion-slow) var(--aura-ease) both;
+}
+
+.aura-pipeline-dot.needs {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: var(--aura-warning);
+  color: var(--aura-warning);
+}
+
+.aura-pipeline-dot.unavailable {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: var(--aura-danger);
+  color: var(--aura-danger);
+}
+
+.aura-pipeline-label {
+  flex: 1;
+  font-size: 0.92rem;
+  color: var(--aura-text-secondary);
+}
+
+.aura-pipeline-node.complete .aura-pipeline-label,
+.aura-pipeline-node.active .aura-pipeline-label {
+  color: var(--aura-text-primary);
+  font-weight: 600;
+}
+
+.aura-pipeline-status {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--aura-text-muted);
+}
+
+@keyframes aura-check-reveal {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* ---- Verdict experience ---- */
+.aura-verdict-hero {
+  animation: aura-verdict-reveal var(--aura-motion-reveal) var(--aura-ease) both;
+}
+
+.aura-verdict-hero.glow-favorable { box-shadow: var(--aura-shadow), 0 0 0 1px rgba(74, 222, 128, 0.25); }
+.aura-verdict-hero.glow-caution { box-shadow: var(--aura-shadow), 0 0 0 1px rgba(251, 191, 36, 0.25); }
+.aura-verdict-hero.glow-significant_concerns { box-shadow: var(--aura-shadow), 0 0 0 1px rgba(248, 113, 113, 0.25); }
+.aura-verdict-hero.glow-insufficient_evidence { box-shadow: var(--aura-shadow), 0 0 0 1px rgba(148, 163, 184, 0.25); }
+
+@keyframes aura-verdict-reveal {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* ---- Evidence / metric / limitation cards ---- */
+.aura-evidence-card {
+  transition: border-color var(--aura-motion-base) ease, box-shadow var(--aura-motion-base) ease,
+              transform var(--aura-motion-base) ease;
+}
+
+.aura-evidence-card:hover {
+  border-color: rgba(124, 157, 255, 0.3);
+  box-shadow: var(--aura-shadow-lift);
+  transform: translateY(-2px);
+}
+
+.aura-metric-tile {
+  animation: aura-fade-in var(--aura-motion-slow) var(--aura-ease) both;
+}
+
+.aura-limitation-card {
+  border-left: 3px solid var(--aura-warning);
+}
+
+/* ---- Neutral claim badges (news) - never alarmist red ---- */
+.aura-claim-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+/* ---- Prompt library ---- */
+.aura-prompt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--aura-space-2);
+  align-items: center;
+  margin-bottom: var(--aura-space-3);
+}
+
+.aura-chip {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--aura-surface-border);
+  color: var(--aura-text-secondary);
+  background: rgba(255, 255, 255, 0.03);
+  transition: all var(--aura-motion-fast) ease;
+}
+
+.aura-chip.active {
+  color: var(--aura-bg);
+  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
+  border-color: transparent;
+}
+
+.aura-prompt-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--aura-space-2);
+  height: 100%;
+}
+
+.aura-prompt-card-title {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--aura-text-primary);
+}
+
+.aura-prompt-card-desc {
+  color: var(--aura-text-secondary);
+  font-size: 0.85rem;
+  flex: 1;
+}
+
+.aura-prompt-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.aura-prompt-tag {
+  font-size: 0.65rem;
+  color: var(--aura-text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--aura-surface-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+/* ---- Stagger utility - apply alongside aura-fade-in for a sequential
+   card reveal without JavaScript. Capped at 6 to keep any single reveal
+   burst under ~700ms end to end. ---- */
+.aura-stagger-1 { animation-delay: 0.05s; }
+.aura-stagger-2 { animation-delay: 0.10s; }
+.aura-stagger-3 { animation-delay: 0.15s; }
+.aura-stagger-4 { animation-delay: 0.20s; }
+.aura-stagger-5 { animation-delay: 0.25s; }
+.aura-stagger-6 { animation-delay: 0.30s; }
+
+/* ---- Agentic retry-loop connector - only shown while state indicates
+   the loop actually ran; the "spinning" cue is intentionally a single
+   pulse per real retry, never an unconditional infinite spinner (see
+   ui/components/investigation_card.py). ---- */
+.aura-loop-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(185, 140, 255, 0.12);
+  border: 1px solid rgba(185, 140, 255, 0.3);
+  color: var(--aura-accent-2);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+/* ---- Responsive breakpoints ---- */
+@media (max-width: 768px) {
+  .aura-hero { padding: 28px 16px 16px 16px; }
+  .aura-hero-mark { font-size: 2rem; }
+  .aura-hero-tagline { font-size: 1.1rem; }
+  .aura-card { padding: 16px; }
+  .aura-pipeline-label { font-size: 0.85rem; }
+  div[data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
+}
+
+@media (max-width: 480px) {
+  .aura-hero-mark { font-size: 1.7rem; }
+  .aura-hero-tagline { font-size: 1rem; }
+  .aura-prompt-toolbar { flex-direction: column; align-items: stretch; }
 }

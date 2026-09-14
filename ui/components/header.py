@@ -1,14 +1,34 @@
-"""AURA branding header component."""
+"""AURA branding hero - Phase 1 header, upgraded to a premium hero in
+Phase 13.
+
+Purely presentational: no new state, no backend call, no change to what
+`main()` passes in. The tagline/sub-line wording matches
+README.md/DEMO_SCRIPT.md's own branding ("Investigate before you
+donate." / "Real evidence, transparent reasoning, honest uncertainty.")
+so the product's identity is consistent everywhere it appears.
+"""
 import streamlit as st
 
 
 def render_header(env: str = "development") -> None:
     st.markdown(
         f"""
-        <div class="aura-header">
-            <div class="aura-logo">AURA</div>
-            <div class="aura-tagline">Charity Due Diligence Agent</div>
-            <span class="aura-badge env-{env}">{env}</span>
+        <div class="aura-hero">
+            <div class="aura-hero-mark">AURA</div>
+            <div class="aura-hero-title">Charity Due Diligence Intelligence</div>
+            <div class="aura-hero-tagline">Investigate before you donate.</div>
+            <div class="aura-hero-sub">
+                Real evidence, transparent reasoning, honest uncertainty - AURA never
+                guesses a missing figure, never treats an allegation as fact, and never
+                reduces a charity to a single score.
+            </div>
+            <div class="aura-hero-pillrow">
+                <span class="aura-hero-pill">📄 Real Form 990 filings</span>
+                <span class="aura-hero-pill">🧮 Deterministic financial engine</span>
+                <span class="aura-hero-pill">🧠 AI evidence critic</span>
+                <span class="aura-hero-pill">🔁 Bounded self-correction</span>
+            </div>
+            <span class="aura-badge env-{env}" style="margin-top:6px;">{env}</span>
         </div>
         """,
         unsafe_allow_html=True,
