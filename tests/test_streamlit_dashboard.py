@@ -183,6 +183,14 @@ def _patch_real_graph_with_fakes(
 
 
 def _start_investigation(query: str = "Check American Red Cross in DC") -> AppTest:
+    # Some tests in this file call this helper more than once to compare
+    # two scenarios as if each were a brand new session - clear any
+    # persisted chat history first (ui/chat_persistence.py) so the
+    # second AppTest instance doesn't load the first call's saved turn
+    # and shift tab indices out from under the assertions below.
+    from ui.chat_persistence import clear_chat_history
+    clear_chat_history()
+
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=60)
     at.chat_input(key="aura_query_input").set_value(query).run(timeout=60)

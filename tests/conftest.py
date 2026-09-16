@@ -13,6 +13,7 @@ import os
 import pytest
 
 from app.core.config import Settings
+from ui import chat_persistence
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +24,20 @@ def _reset_rate_limit_state():
     reset_rate_limit_state(app)
     yield
     reset_rate_limit_state(app)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_chat_history_store(tmp_path, monkeypatch):
+    """`ui/chat_persistence.py` reads/writes a real file on disk
+    (`.aura_data/chat_history.json`) so a developer's own local chat
+    history survives a page refresh. Left unpatched, any test that
+    drives the real `ui/streamlit_app.py` (the refresh-safety / dashboard
+    / prompt-library AppTest suites) would silently load whatever a
+    contributor happens to have saved from actually using the app - the
+    exact same class of leak `.env` caused before
+    `_isolate_settings_from_the_real_env_file` was added. Every test gets
+    its own throwaway path instead, regardless of what's on disk."""
+    monkeypatch.setattr(chat_persistence, "_STORE_PATH", tmp_path / "chat_history.json")
 
 
 @pytest.fixture(autouse=True, scope="session")

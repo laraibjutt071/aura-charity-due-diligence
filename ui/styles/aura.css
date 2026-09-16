@@ -435,6 +435,18 @@ div[data-testid="stExpander"] {
   transition: border-color var(--aura-motion-base) ease;
 }
 
+/* `st.status(...)` while a real investigation is actively running is
+   genuinely ongoing work - the same justification already used for
+   `.aura-pipeline-dot.active`'s pulse (an already-reviewed, allowlisted
+   `infinite` animation - see tests/test_ui_css_design_system.py) - so it
+   reuses that exact animation rather than introducing a new one. Gated
+   on Streamlit's own running-icon test id actually being present, so
+   this never animates a finished/static status. */
+div[data-testid="stExpander"]:has([data-testid="stStatusWidgetRunningIcon"]) {
+  border-color: rgba(34, 197, 94, 0.4);
+  animation: aura-pulse 1.6s ease-in-out infinite;
+}
+
 div[data-testid="stExpander"] summary:hover {
   color: var(--aura-accent) !important;
 }
@@ -453,26 +465,71 @@ div[data-testid="stExpanderDetails"] {
 }
 
 /* ---- Chat thread - each turn (verified against the live DOM as
-   `[data-testid="stChatMessage"]`) gets a one-shot entrance fade+rise,
-   consistent with every other surface in this app; a user's own
-   question is right-aligned with a tinted background so the thread
-   reads as a real two-party conversation rather than a plain list. */
+   `[data-testid="stChatMessage"]`) gets a one-shot entrance slide+fade
+   FROM the side its own avatar sits on - the assistant's reply drifts
+   in from the left, the user's own question from the right - so the
+   thread reads as a real two-party conversation animating into place,
+   not a plain list. A user's own question is also right-aligned with a
+   tinted background for the same reason. */
 [data-testid="stChatMessage"] {
-  animation: aura-fade-in var(--aura-motion-slow) var(--aura-ease) both;
+  animation: aura-chat-in-assistant var(--aura-motion-reveal) var(--aura-ease) both;
 }
 
 [data-testid="stChatMessageContent"] {
   border-radius: var(--aura-radius-lg);
+  transition: box-shadow var(--aura-motion-base) ease;
 }
 
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
   flex-direction: row-reverse;
+  animation-name: aura-chat-in-user;
 }
 
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] {
   background: rgba(34, 197, 94, 0.08);
   border: 1px solid rgba(34, 197, 94, 0.18);
   padding: 10px 16px;
+}
+
+@keyframes aura-chat-in-assistant {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes aura-chat-in-user {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* ---- Chat input bar - pinned at the bottom by Streamlit itself; give
+   its own container a subtle top fade so content doesn't feel like it
+   vanishes under it, and bring the textarea/submit button in line with
+   the single-accent system instead of Streamlit's default blue. */
+[data-testid="stBottomBlockContainer"] {
+  background: linear-gradient(180deg, transparent, var(--aura-bg) 40%);
+}
+
+[data-testid="stChatInput"] {
+  transition: box-shadow var(--aura-motion-base) ease, border-color var(--aura-motion-base) ease;
+}
+
+[data-testid="stChatInput"]:focus-within {
+  box-shadow: var(--aura-shadow-glow), 0 0 0 3px var(--aura-accent-glow);
+  border-color: var(--aura-accent) !important;
+}
+
+[data-testid="stChatInputSubmitButton"] {
+  background: linear-gradient(135deg, #34d399, #16a34a) !important;
+  transition: transform var(--aura-motion-fast) var(--aura-ease), box-shadow var(--aura-motion-fast) ease;
+}
+
+[data-testid="stChatInputSubmitButton"]:hover {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 4px var(--aura-accent-glow);
+}
+
+[data-testid="stChatInputSubmitButton"]:active {
+  transform: scale(0.96);
 }
 
 /* ---- Staged-prompt composer - a highlighted "ready to send" row so

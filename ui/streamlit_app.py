@@ -72,6 +72,7 @@ from ui.components.investigation_card import (  # noqa: E402
     render_investigation_summary,
 )
 from ui.components.investigation_form import render_staged_prompt_composer  # noqa: E402
+from ui.chat_persistence import clear_chat_history, load_chat_history, save_chat_history  # noqa: E402
 from ui.components.investigation_status import render_investigation_status  # noqa: E402
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
 from ui.components.prompt_library import apply_pending_prompt, render_prompt_library  # noqa: E402
@@ -556,8 +557,12 @@ def main() -> None:
     render_header(env=env)
     _render_observability_indicator()
 
+    # Restore a persisted conversation the first time THIS session sees
+    # one - never on later reruns, and never overwriting an in-progress
+    # session's own history (see ui/chat_persistence.py: this is a local,
+    # single-user convenience, not a per-visitor sync mechanism).
     if "chat_history" not in st.session_state:
-        st.session_state.chat_history = []
+        st.session_state.chat_history = load_chat_history()
 
     # The Prompt Library only ever stages text into the composer's own
     # widget key - `apply_pending_prompt()` must run before
@@ -568,6 +573,12 @@ def main() -> None:
     # never call run_investigation().
     apply_pending_prompt()
     with st.sidebar:
+        if st.session_state.chat_history:
+            if st.button("Clear conversation", key="aura_clear_chat", use_container_width=True):
+                st.session_state.chat_history = []
+                clear_chat_history()
+                st.rerun()
+            st.markdown("---")
         render_prompt_library()
 
     # Replay every past turn read-only: a user bubble with the question,
@@ -588,7 +599,7 @@ def main() -> None:
     # very first real question.
     query = render_staged_prompt_composer()
     chat_query = st.chat_input(
-        "Ask AURA about a US charity to start a due-diligence investigation...",
+        "Ask AURA about a charity (US 501(c)(3) organizations) to start a due-diligence investigation...",
         key="aura_query_input",
     )
     if chat_query and chat_query.strip():
@@ -611,6 +622,7 @@ def main() -> None:
             state = run_investigation(query)
             render_dashboard(state)
         st.session_state.chat_history.append({"query": query, "state": state})
+        save_chat_history(st.session_state.chat_history)
 
 
 if __name__ == "__main__":

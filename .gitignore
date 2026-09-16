@@ -27,6 +27,9 @@ htmlcov/
 # Streamlit
 .streamlit/secrets.toml
 
+# AURA local data (persisted chat history - see ui/chat_persistence.py)
+.aura_data/
+
 # IDE
 .vscode/
 .idea/
