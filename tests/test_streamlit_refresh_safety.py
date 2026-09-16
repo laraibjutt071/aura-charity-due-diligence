@@ -90,7 +90,7 @@ def test_initial_page_load_never_invokes_the_graph(monkeypatch):
 
     assert not at.exception
     assert fake_graph.stream_call_count == 0
-    assert at.session_state["investigation_result"] is None
+    assert at.session_state["chat_history"] == []
 
 
 def test_one_explicit_investigation_calls_graph_exactly_once(monkeypatch):
@@ -99,12 +99,11 @@ def test_one_explicit_investigation_calls_graph_exactly_once(monkeypatch):
 
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=30)
-    at.text_input(key="aura_query_input").set_value("American Red Cross")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("American Red Cross").run(timeout=30)
 
     assert not at.exception
     assert fake_graph.stream_call_count == 1
-    assert at.session_state["investigation_result"]["final_verdict"]["verdict"] == "favorable"
+    assert at.session_state["chat_history"][-1]["state"]["final_verdict"]["verdict"] == "favorable"
 
 
 def test_rerender_after_investigation_calls_graph_zero_additional_times(monkeypatch):
@@ -116,8 +115,7 @@ def test_rerender_after_investigation_calls_graph_zero_additional_times(monkeypa
 
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=30)
-    at.text_input(key="aura_query_input").set_value("American Red Cross")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("American Red Cross").run(timeout=30)
     assert fake_graph.stream_call_count == 1
 
     for _ in range(5):
@@ -125,9 +123,10 @@ def test_rerender_after_investigation_calls_graph_zero_additional_times(monkeypa
         assert not at.exception
         assert fake_graph.stream_call_count == 1, "a bare rerun must never re-invoke the graph"
 
-    # The persisted result must still be the exact one produced by the
+    # The persisted turn must still be the exact one produced by the
     # single real investigation - never regenerated, never mutated.
-    assert at.session_state["investigation_result"]["final_verdict"]["verdict"] == "favorable"
+    assert len(at.session_state["chat_history"]) == 1
+    assert at.session_state["chat_history"][-1]["state"]["final_verdict"]["verdict"] == "favorable"
 
 
 def test_submitting_empty_text_does_not_invoke_the_graph(monkeypatch):
@@ -136,25 +135,23 @@ def test_submitting_empty_text_does_not_invoke_the_graph(monkeypatch):
 
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=30)
-    at.text_input(key="aura_query_input").set_value("   ")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("   ").run(timeout=30)
 
     assert fake_graph.stream_call_count == 0
-    assert at.session_state["investigation_result"] is None
+    assert at.session_state["chat_history"] == []
 
 
 def test_second_explicit_investigation_calls_graph_again(monkeypatch):
-    """A second deliberate "Start Investigation" click IS allowed to run
-    a new investigation - only implicit reruns are blocked."""
+    """A second deliberate chat submission IS allowed to run a new
+    investigation - only implicit reruns are blocked."""
     fake_graph = _CountingFakeGraph()
     monkeypatch.setattr(graph_module, "get_graph", lambda: fake_graph)
 
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=30)
-    at.text_input(key="aura_query_input").set_value("American Red Cross")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("American Red Cross").run(timeout=30)
     assert fake_graph.stream_call_count == 1
 
-    at.text_input(key="aura_query_input").set_value("Another Charity")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("Another Charity").run(timeout=30)
     assert fake_graph.stream_call_count == 2
+    assert len(at.session_state["chat_history"]) == 2

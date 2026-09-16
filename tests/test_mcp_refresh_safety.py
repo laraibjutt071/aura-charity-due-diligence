@@ -167,8 +167,7 @@ def test_refresh_safety_holds_with_mcp_enabled(mcp_enabled_settings, monkeypatch
 
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=30)
-    at.text_input(key="aura_query_input").set_value("Check American Red Cross in DC")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("Check American Red Cross in DC").run(timeout=30)
 
     assert not at.exception
     assert mcp_call_count["n"] == 1, "the engineered scenario must trigger exactly one MCP tool call"

@@ -1,37 +1,45 @@
-"""AURA Streamlit frontend - the Phase 9 investigation dashboard.
+"""AURA Streamlit frontend - a chat-style investigation thread.
 
 Phases 1-8 built the underlying agentic pipeline (intake -> charity_lookup
 -> resolve_identity -> filing_fetch -> filing_select -> filing_parse ->
 financial_health -> news_investigation -> evidence_critic -> retry_decision
--> [investigation_action -> evidence_critic]* -> final_assessment). Phase 9
-does not add or change any of that pipeline logic - it turns the existing
-state into a polished, explainable, B2B-style due-diligence dashboard:
+-> [investigation_action -> evidence_critic]* -> final_assessment). None
+of that pipeline logic changes here - this module only decides how its
+output is PRESENTED: as a real, multi-turn chat thread rather than a
+single "one investigation at a time" dashboard.
 
-  - A proper "Charity name/EIN + Start Investigation" entry form
-    (ui/components/investigation_form.py) replaces the Phase 1 chat box.
-  - A real-time "Investigation Status" panel
-    (ui/components/investigation_status.py) shows all seven pipeline
-    stages' ACTUAL terminal status (pending/completed/needs investigation/
-    unavailable) - never a fabricated percentage.
-  - Results are organized into tabs (Identity, Filing, Financial, News,
-    Evidence Critic, Investigation Timeline, Evidence Catalog, Final
-    Verdict) instead of one long scroll.
-  - A dedicated Evidence Catalog tab (ui/components/evidence_catalog_panel.py)
-    makes Phase 8's `evidence_catalog` independently inspectable.
-  - The verdict card gains an explicit "why AURA reached this assessment"
-    Evidence -> Finding -> Assessment explanation
-    (ui/components/verdict_card.py::render_verdict_explanation).
+  - `st.chat_input` at the bottom of the page accepts a charity name,
+    EIN, or free-form due-diligence question, exactly like any chat
+    product. The Prompt Library (ui/components/prompt_library.py)
+    stages a template into a small editable composer row above the
+    chat box instead (ui/components/investigation_form.py) - Streamlit's
+    `st.chat_input` cannot be pre-populated, so this is the closest
+    equivalent to "fill in a suggested question, then edit and send."
+  - Every question the user submits becomes one conversation turn,
+    persisted in `st.session_state["chat_history"]` as
+    `{"query": str, "state": dict}`: a `st.chat_message("user")` bubble
+    with the question, followed by a `st.chat_message("assistant")`
+    bubble containing the FULL existing investigation dashboard for
+    that turn - the real-time pipeline status
+    (ui/components/investigation_status.py), and, once identity
+    resolves, the same eight result tabs (Identity, Filing, Financial,
+    News, Evidence Critic, Investigation Timeline, Evidence Catalog,
+    Final Verdict) Phase 9 already built. `render_dashboard()` itself is
+    unchanged - only its caller now runs it once per turn instead of
+    once per session.
+  - Past turns are replayed read-only from `chat_history` on every
+    rerun; nothing about an old turn is ever re-computed or mutated.
 
 CRITICAL invariant carried over unchanged from every prior phase: the
 LangGraph workflow (and therefore the Phase 8 final_assessment Claude
-call) is invoked ONLY when the user explicitly clicks "Start
-Investigation" (i.e. only on the exact Streamlit rerun where
-`render_investigation_form()` returns a non-None query). Every other
-rerun of this script - an expander toggle, a tab switch, a page
-refresh within the same session - renders `st.session_state
-["investigation_result"]` as-is and never re-invokes the graph. This is
-verified directly by tests/test_streamlit_refresh_safety.py using
-streamlit.testing.v1.AppTest against a call-counting fake graph.
+call) is invoked ONLY on the exact Streamlit rerun where the user just
+submitted a NEW question - via `st.chat_input` or the composer's Send
+button. Every other rerun of this script - an expander toggle, a tab
+switch, a page refresh within the same session - replays
+`st.session_state["chat_history"]` as-is and never re-invokes the
+graph for any past turn. This is verified directly by
+tests/test_streamlit_refresh_safety.py using streamlit.testing.v1.AppTest
+against a call-counting fake graph.
 """
 import sys
 from pathlib import Path
@@ -63,7 +71,7 @@ from ui.components.investigation_card import (  # noqa: E402
     render_investigation_history,
     render_investigation_summary,
 )
-from ui.components.investigation_form import render_investigation_form  # noqa: E402
+from ui.components.investigation_form import render_staged_prompt_composer  # noqa: E402
 from ui.components.investigation_status import render_investigation_status  # noqa: E402
 from ui.components.metrics_dashboard import render_metrics_dashboard  # noqa: E402
 from ui.components.prompt_library import apply_pending_prompt, render_prompt_library  # noqa: E402
@@ -548,34 +556,61 @@ def main() -> None:
     render_header(env=env)
     _render_observability_indicator()
 
-    if "investigation_result" not in st.session_state:
-        st.session_state.investigation_result = None
+    if "chat_history" not in st.session_state:
+        st.session_state.chat_history = []
 
-    # Phase 13: the Prompt Library only ever stages text into the same
-    # `aura_query_input` the form below owns - `apply_pending_prompt()`
-    # must run before `render_investigation_form()` instantiates that
-    # widget this rerun (Streamlit's own rule for pre-populating a
-    # widget from a different widget's callback). Neither call can
-    # invoke the graph: render_prompt_library()'s buttons only write to
-    # st.session_state, never call run_investigation().
+    # The Prompt Library only ever stages text into the composer's own
+    # widget key - `apply_pending_prompt()` must run before
+    # `render_staged_prompt_composer()` instantiates that widget this
+    # rerun (Streamlit's own rule for pre-populating a widget from a
+    # different widget's callback). Neither call can invoke the graph:
+    # render_prompt_library()'s buttons only write to st.session_state,
+    # never call run_investigation().
     apply_pending_prompt()
-    render_prompt_library()
-    query = render_investigation_form()
+    with st.sidebar:
+        render_prompt_library()
+
+    # Replay every past turn read-only: a user bubble with the question,
+    # an assistant bubble with that turn's full investigation dashboard.
+    # Nothing here re-invokes the graph - `render_dashboard()` is pure
+    # rendering, exactly as it always was.
+    for turn in st.session_state.chat_history:
+        with st.chat_message("user"):
+            st.markdown(turn["query"])
+        with st.chat_message("assistant"):
+            render_dashboard(turn["state"])
+
+    # `st.chat_input` always renders pinned to the bottom of the page no
+    # matter where it's called from, so calling it here (before deciding
+    # whether to show the empty-state welcome) doesn't move it - but it
+    # DOES let `query` be known before that decision, so the welcome
+    # message never has to render on the exact same pass as someone's
+    # very first real question.
+    query = render_staged_prompt_composer()
+    chat_query = st.chat_input(
+        "Ask AURA about a US charity to start a due-diligence investigation...",
+        key="aura_query_input",
+    )
+    if chat_query and chat_query.strip():
+        query = chat_query.strip()
+
+    if not st.session_state.chat_history and not query:
+        with st.chat_message("assistant"):
+            render_empty_state()
 
     # This is the ONLY place the graph is ever invoked. `query` is
-    # non-None only on the exact rerun the user clicked "Start
-    # Investigation" - every other rerun (tab switch, expander toggle,
-    # page refresh within this session) leaves it None, so the persisted
-    # `investigation_result` below is rendered as-is without re-running
-    # anything, including the Phase 8 final assessment.
+    # non-None only on the exact rerun the user just submitted a NEW
+    # question (via chat_input or the composer's Send button) - every
+    # other rerun (tab switch, expander toggle, page refresh within this
+    # session) leaves it None, so `chat_history` above is replayed as-is
+    # without re-running anything, including the Phase 8 final assessment.
     if query:
-        st.session_state.investigation_result = run_investigation(query)
-
-    if st.session_state.investigation_result is None:
-        render_empty_state()
-        render_investigation_status(None)
-    else:
-        render_dashboard(st.session_state.investigation_result)
+        with st.chat_message("user"):
+            st.markdown(query)
+        with st.chat_message("assistant"):
+            state = run_investigation(query)
+            render_dashboard(state)
+        st.session_state.chat_history.append({"query": query, "state": state})
 
 
 if __name__ == "__main__":

@@ -3,9 +3,10 @@ investigation-query templates, plus pure search/filter helpers.
 
 SECURITY MODEL (see also app/schemas/prompt_library.py):
 A prompt template is UX convenience text only. Selecting one in the UI
-populates the exact same free-text investigation input a donor could
-type themselves (`ui/components/investigation_form.py`'s
-`aura_query_input`), which then flows through the unmodified Phase 1-12
+stages the exact same free-text a donor could type themselves into a
+small editable composer above the chat input
+(`ui/components/investigation_form.py::render_staged_prompt_composer()`),
+which then flows through the unmodified Phase 1-12
 pipeline: Claude's intake agent parses it into a `CharitySearchQuery`
 (never executes it), deterministic identity resolution/filing/financial/
 news/critic/retry/final-assessment logic runs exactly as it does for any

@@ -147,7 +147,7 @@ def test_using_a_prompt_populates_the_query_input(app_with_fake_graph):
     at, _ = app_with_fake_graph
     at.button(key="aura_use_prompt_financial-transparency").click().run(timeout=30)
     assert not at.exception
-    value = at.text_input(key="aura_query_input").value
+    value = at.text_input(key="aura_compose_box").value
     assert "financial transparency" in value.lower()
     assert "[charity name]" in value
 
@@ -155,7 +155,7 @@ def test_using_a_prompt_populates_the_query_input(app_with_fake_graph):
 def test_using_a_prompt_leaves_the_placeholder_editable_not_pre_filled_with_a_real_charity(app_with_fake_graph):
     at, _ = app_with_fake_graph
     at.button(key="aura_use_prompt_pre-donation-checklist").click().run(timeout=30)
-    value = at.text_input(key="aura_query_input").value
+    value = at.text_input(key="aura_compose_box").value
     # A real charity name must never be silently invented by prompt
     # selection - the user always supplies it.
     assert "American National Red Cross" not in value
@@ -166,7 +166,7 @@ def test_using_a_different_prompt_overwrites_the_previous_selection(app_with_fak
     at, _ = app_with_fake_graph
     at.button(key="aura_use_prompt_financial-transparency").click().run(timeout=30)
     at.button(key="aura_use_prompt_governance-review").click().run(timeout=30)
-    value = at.text_input(key="aura_query_input").value
+    value = at.text_input(key="aura_compose_box").value
     assert "governance" in value.lower()
 
 
@@ -174,8 +174,7 @@ def test_using_a_different_prompt_overwrites_the_previous_selection(app_with_fak
 
 def test_manually_typed_query_is_unaffected_by_the_prompt_library(app_with_fake_graph):
     at, fake_graph = app_with_fake_graph
-    at.text_input(key="aura_query_input").set_value("My own custom investigation question").run(timeout=30)
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("My own custom investigation question").run(timeout=30)
     assert not at.exception
     assert fake_graph.stream_call_count == 1
 
@@ -183,10 +182,10 @@ def test_manually_typed_query_is_unaffected_by_the_prompt_library(app_with_fake_
 def test_prompt_populated_text_can_be_edited_before_submitting(app_with_fake_graph):
     at, fake_graph = app_with_fake_graph
     at.button(key="aura_use_prompt_financial-transparency").click().run(timeout=30)
-    at.text_input(key="aura_query_input").set_value(
-        at.text_input(key="aura_query_input").value.replace("[charity name]", "American Red Cross")
+    at.text_input(key="aura_compose_box").set_value(
+        at.text_input(key="aura_compose_box").value.replace("[charity name]", "American Red Cross")
     ).run(timeout=30)
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.button(key="aura_send_staged").click().run(timeout=30)
     assert not at.exception
     assert fake_graph.stream_call_count == 1
 

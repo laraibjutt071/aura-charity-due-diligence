@@ -1,15 +1,20 @@
-"""Phase 13 Prompt Library UI.
+"""Prompt Library UI (now feeding a chat-style investigation thread).
 
 Renders a searchable, category-filterable grid of reusable investigation
 prompts (`app/services/prompt_library.py`). Selecting "Use this prompt"
 never invokes the graph, never calls Claude, and never touches ProPublica/
-NewsAPI.org/MCP - it only stages text into `st.session_state["aura_pending_prompt"]`,
-which `ui/streamlit_app.py::main()` applies to the SAME
-`aura_query_input` text field the investigation form already owns,
-before that form widget is instantiated for this rerun. The user still
-has to review/edit the populated text and explicitly click "Start
-Investigation" - a prompt selection is staging text, never submitting
-a query.
+NewsAPI.org/MCP - it only stages text into
+`st.session_state["aura_pending_prompt"]`, which
+`ui/streamlit_app.py::main()` applies to the composer text field
+(`ui/components/investigation_form.py::render_staged_prompt_composer()`)
+before that widget is instantiated for this rerun. This composer, not
+`st.chat_input`, is what a selected prompt fills in: Streamlit's
+`st.chat_input` has no supported way to be pre-populated, so a prompt
+selection opens this small editable "ready to send" row above the chat
+box instead - the user still has to review/edit the populated text
+(most templates contain a `[charity name]` placeholder) and explicitly
+press Send. A prompt selection stages text; it never submits a query on
+its own.
 
 Pure UI/state code - no I/O, no LLM call, no investigation logic lives
 here or is duplicated from elsewhere.
@@ -60,15 +65,16 @@ def _prompt_card(prompt: PromptTemplate) -> None:
 
 
 def apply_pending_prompt() -> None:
-    """Must be called BEFORE `render_investigation_form()` instantiates
-    the `aura_query_input` widget for this rerun - Streamlit only allows
+    """Must be called BEFORE `render_staged_prompt_composer()`
+    instantiates its text widget for this rerun - Streamlit only allows
     setting a widget's session_state value before that widget is created
     in the same script run. Called unconditionally and cheaply (a single
     dict lookup) from `ui/streamlit_app.py::main()`; a no-op on every
     rerun where no prompt was just selected."""
     pending = st.session_state.pop("aura_pending_prompt", None)
     if pending:
-        st.session_state["aura_query_input"] = pending
+        st.session_state["aura_compose_box"] = pending
+        st.session_state["aura_compose_visible"] = True
 
 
 def render_prompt_library() -> None:
@@ -78,29 +84,28 @@ def render_prompt_library() -> None:
     st.markdown('<div class="aura-card" style="margin-top:0;">', unsafe_allow_html=True)
     st.markdown("**Prompt Library**")
     st.markdown(
-        '<div class="aura-chat-hint">Start from a proven investigation prompt, or write your own below. '
-        "Selecting a prompt only fills in the investigation box - it never starts an investigation by "
-        "itself, and it uses the exact same controlled pipeline as any question you type yourself.</div>",
+        '<div class="aura-chat-hint">Start from a proven investigation prompt, or just type your own '
+        "question in the chat box. Selecting a prompt only stages it for you to review and send - it "
+        "never starts an investigation by itself, and it uses the exact same controlled pipeline as any "
+        "question you type yourself.</div>",
         unsafe_allow_html=True,
     )
 
-    search_col, category_col = st.columns([2, 1])
-    with search_col:
-        # Styled by ui/styles/aura.css's `input[placeholder="Search
-        # prompts..."]` rule (a Google-omnibox-style pill with a leading
-        # search icon) - see that rule's comment for why this is keyed
-        # off the placeholder text rather than a wrapper div.
-        query = st.text_input(
-            "Search prompts",
-            key="aura_prompt_search",
-            placeholder="Search prompts...",
-            label_visibility="collapsed",
-        )
-    with category_col:
-        categories = ["All"] + list_categories()
-        category = st.selectbox(
-            "Category", categories, key="aura_prompt_category", label_visibility="collapsed"
-        )
+    # Stacked, single-column controls - this now renders inside the
+    # sidebar (see ui/streamlit_app.py::main()), which is far too narrow
+    # for a side-by-side search+category row or a multi-column card
+    # grid (verified live: a 3-column grid here wrapped every card's
+    # text one character per line).
+    query = st.text_input(
+        "Search prompts",
+        key="aura_prompt_search",
+        placeholder="Search prompts...",
+        label_visibility="collapsed",
+    )
+    categories = ["All"] + list_categories()
+    category = st.selectbox(
+        "Category", categories, key="aura_prompt_category", label_visibility="collapsed"
+    )
 
     results = search_prompts(query=query or "", category=category)
 
@@ -111,12 +116,7 @@ def render_prompt_library() -> None:
             unsafe_allow_html=True,
         )
     else:
-        columns_per_row = 3
-        for row_start in range(0, len(results), columns_per_row):
-            row_prompts = results[row_start : row_start + columns_per_row]
-            cols = st.columns(columns_per_row)
-            for col, prompt in zip(cols, row_prompts):
-                with col:
-                    _prompt_card(prompt)
+        for prompt in results:
+            _prompt_card(prompt)
 
     st.markdown("</div>", unsafe_allow_html=True)

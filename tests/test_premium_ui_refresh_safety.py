@@ -105,13 +105,13 @@ def test_full_premium_ui_scenario_never_re_invokes_the_graph(anthropic_key, monk
 
     # STEP 1-2: use a prompt library template, then finish typing a real charity name.
     at.button(key="aura_use_prompt_pre-donation-checklist").click().run(timeout=30)
-    populated = at.text_input(key="aura_query_input").value
-    at.text_input(key="aura_query_input").set_value(
+    populated = at.text_input(key="aura_compose_box").value
+    at.text_input(key="aura_compose_box").set_value(
         populated.replace("[charity name]", "American Red Cross")
     ).run(timeout=30)
 
-    # STEP 3: start exactly one real investigation.
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    # STEP 3: start exactly one real investigation (the composer's Send button).
+    at.button(key="aura_send_staged").click().run(timeout=30)
     assert not at.exception
     # intake + evidence critic + final assessment = 3 real LLM calls for
     # exactly one investigation - what matters for this test is that
@@ -119,9 +119,10 @@ def test_full_premium_ui_scenario_never_re_invokes_the_graph(anthropic_key, monk
     assert provider.call_count == 3
     initial_call_count = provider.call_count
 
-    # STEP 4: switch through every result tab.
-    for tab in at.tabs:
-        tab.run(timeout=30) if hasattr(tab, "run") else None
+    # STEP 4: bare reruns simulating the user browsing every result tab -
+    # AppTest has no way to drive Streamlit's purely client-side tab
+    # switching itself (tab state never reaches the Python backend), so
+    # a plain rerun is the correct proxy here, same as STEP 6 below.
     for _ in range(3):
         at.run(timeout=30)
 
@@ -141,7 +142,7 @@ def test_full_premium_ui_scenario_never_re_invokes_the_graph(anthropic_key, monk
     assert not at.exception
     assert provider.call_count == initial_call_count, "no new LLM call after the first investigation completed"
     assert (
-        at.session_state["investigation_result"]["final_verdict"]["verdict"] == "favorable"
+        at.session_state["chat_history"][-1]["state"]["final_verdict"]["verdict"] == "favorable"
     ), "the original result must remain exactly as produced, never regenerated"
 
 

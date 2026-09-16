@@ -425,8 +425,7 @@ def test_refresh_safety_holds_with_tracing_enabled(fake_langsmith, tracing_enabl
     app_path = Path(__file__).resolve().parent.parent / "ui" / "streamlit_app.py"
     at = AppTest.from_file(str(app_path))
     at.run(timeout=30)
-    at.text_input(key="aura_query_input").set_value("Check American Red Cross in DC")
-    at.button(key="aura_start_investigation").click().run(timeout=30)
+    at.chat_input(key="aura_query_input").set_value("Check American Red Cross in DC").run(timeout=30)
 
     assert not at.exception
     assert provider.critic_call_count == 1

@@ -1,9 +1,11 @@
 """Pydantic schema for Phase 13's Prompt Library.
 
-A prompt-library entry is a UX convenience only - selecting one populates
-the SAME investigation text input every manually-typed query already
-uses (`ui/components/investigation_form.py`), then flows through the
-exact same Phase 1-12 pipeline (intake -> ... -> final_assessment).
+A prompt-library entry is a UX convenience only - selecting one stages
+the resolved text into a small editable composer
+(`ui/components/investigation_form.py::render_staged_prompt_composer()`)
+above the chat input every manually-typed question already uses, then
+flows through the exact same Phase 1-12 pipeline (intake -> ... ->
+final_assessment) once sent.
 Nothing here is a second, privileged input path: a prompt's `template`
 text is validated with the same bounds as `IdentifyRequest.query`
 (`app/schemas/charity.py`) and is otherwise indistinguishable from free

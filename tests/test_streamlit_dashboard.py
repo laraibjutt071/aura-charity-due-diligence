@@ -185,8 +185,7 @@ def _patch_real_graph_with_fakes(
 def _start_investigation(query: str = "Check American Red Cross in DC") -> AppTest:
     at = AppTest.from_file(str(_APP_PATH))
     at.run(timeout=60)
-    at.text_input(key="aura_query_input").set_value(query)
-    at.button(key="aura_start_investigation").click().run(timeout=60)
+    at.chat_input(key="aura_query_input").set_value(query).run(timeout=60)
     return at
 
 
@@ -419,7 +418,7 @@ def test_final_verdict_reaches_dashboard_unchanged_from_graph_state(monkeypatch)
         articles=[ALLEGATION_ARTICLE],
     )
     at = _start_investigation()
-    assert at.session_state["investigation_result"]["final_verdict"]["verdict"] == "significant_concerns"
+    assert at.session_state["chat_history"][-1]["state"]["final_verdict"]["verdict"] == "significant_concerns"
     assert "significant concerns" in _all_markdown_text(at.tabs[7])
 
 
@@ -448,7 +447,7 @@ def test_dashboard_shows_final_assessment_unavailable_when_critic_fails(monkeypa
     assert not at.exception
     verdict_text = _all_markdown_text(at.tabs[7])
     assert "unavailable" in verdict_text
-    result = at.session_state["investigation_result"]
+    result = at.session_state["chat_history"][-1]["state"]
     assert result["critic_status"] == "unavailable"
     # The Phase 8 safety rule: Claude is never asked for a final verdict
     # when the critic never completed - it still resolves deterministically.
