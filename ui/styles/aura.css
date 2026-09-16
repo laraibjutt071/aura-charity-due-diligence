@@ -101,6 +101,36 @@
   color: var(--aura-text-primary);
 }
 
+/* ---- Ambient page background - a slow, low-opacity drift of the same
+   single accent color across the whole viewport (not just the hero),
+   plus a faint static dot-grid for texture. Reuses the already-reviewed
+   `aura-hero-drift` keyframe (see tests/test_ui_css_design_system.py's
+   allowlist of the only two justified `infinite` animations) rather
+   than introducing a new one - this is the same ambient effect, now
+   covering the full page.
+
+   Deliberately a REAL rendered element (`ui/components/header.py`
+   renders one `<div class="aura-ambient-bg">` near the top of the page)
+   rather than a `.stApp::before` pseudo-element: giving Streamlit's own
+   root `.stApp` container a new `position`/pseudo-element broke it
+   outright in live testing - `.stApp` collapsed to `height: 0` with
+   `overflow: hidden`, hiding the entire app, because its real sizing
+   depends on internal Streamlit CSS this project doesn't own and
+   shouldn't fight. A plain descendant div has none of that risk. */
+.aura-ambient-bg {
+  position: fixed;
+  inset: -15%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 15% 20%, rgba(34, 197, 94, 0.10), transparent 45%),
+    radial-gradient(circle at 85% 10%, rgba(16, 185, 129, 0.08), transparent 45%),
+    radial-gradient(circle at 50% 95%, rgba(34, 197, 94, 0.07), transparent 50%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0, rgba(255, 255, 255, 0.025) 1px, transparent 1px, transparent 48px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.025) 0, rgba(255, 255, 255, 0.025) 1px, transparent 1px, transparent 48px);
+  animation: aura-hero-drift 26s ease-in-out infinite;
+}
+
 /* ---- Custom scrollbar - black track, emerald thumb, deepening on
    hover; the same single accent color everywhere, visible in every
    scrollable Streamlit region (Chrome/Edge/Safari via -webkit-, Firefox

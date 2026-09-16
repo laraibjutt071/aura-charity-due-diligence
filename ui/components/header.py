@@ -13,6 +13,11 @@ from ui.components.icons import icon_svg
 
 
 def render_header(env: str = "development") -> None:
+    # A fixed, page-wide ambient background (slow drift + faint grid) -
+    # a plain descendant div rather than styling Streamlit's own `.stApp`
+    # root directly; see the `.aura-ambient-bg` comment in aura.css for
+    # why that distinction matters here.
+    st.markdown('<div class="aura-ambient-bg"></div>', unsafe_allow_html=True)
     # A slim, sticky progress bar that fills as the page scrolls - pure
     # CSS (see .aura-scroll-progress in ui/styles/aura.css), rendered
     # once here at the very top of the scroll container so `position:
