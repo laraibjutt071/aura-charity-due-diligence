@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 COPY ui/ ./ui/
+COPY .streamlit/ ./.streamlit/
 
 # Secrets are never baked into the image - ANTHROPIC_API_KEY and every
 # other credential are injected at runtime via docker-compose env_file /

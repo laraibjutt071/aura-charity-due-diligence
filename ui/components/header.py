@@ -13,6 +13,11 @@ from ui.components.icons import icon_svg
 
 
 def render_header(env: str = "development") -> None:
+    # A slim, sticky progress bar that fills as the page scrolls - pure
+    # CSS (see .aura-scroll-progress in ui/styles/aura.css), rendered
+    # once here at the very top of the scroll container so `position:
+    # sticky` has the right place to pin to.
+    st.markdown('<div class="aura-scroll-progress"></div>', unsafe_allow_html=True)
     st.markdown(
         f"""
         <div class="aura-hero">

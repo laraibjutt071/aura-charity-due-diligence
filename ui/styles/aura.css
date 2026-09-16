@@ -10,24 +10,34 @@
    imply work that has already finished. */
 
 :root {
-  --aura-bg: #0a0c12;
-  --aura-bg-elevated: #12161f;
-  --aura-surface: rgba(255, 255, 255, 0.045);
-  --aura-surface-2: rgba(255, 255, 255, 0.065);
+  /* A black/green/red professional palette - a "security operations
+     center" register (near-black ground, emerald as the single primary
+     brand color, crimson reserved for genuine danger states plus a
+     restrained decorative duotone) rather than a consumer-app rainbow.
+     Green is deliberately reused for both the brand accent AND
+     --aura-success (they are the same hue family on purpose - a
+     confirmed/verified/primary action all read as "this is good"); red
+     is reserved for --aura-danger and for decorative gradient use only,
+     never for the Evidence Critic's own status coloring (that stays a
+     neutral amber scale - see .critic_card.py - so a normal evidence
+     gap is never painted like an alarm). */
+  --aura-bg: #05070a;
+  --aura-bg-elevated: #0c110e;
+  --aura-surface: rgba(255, 255, 255, 0.04);
+  --aura-surface-2: rgba(255, 255, 255, 0.06);
   --aura-surface-border: rgba(255, 255, 255, 0.09);
-  --aura-text-primary: #edeff7;
-  --aura-text-secondary: #9aa3b8;
-  --aura-text-muted: #5f6779;
-  /* A richer, slightly deeper indigo->violet jewel-tone pair - the same
-     hue family as Phase 13's original palette, tuned for more contrast
-     and a calmer, more premium saturation (never a rainbow/neon shift). */
-  --aura-accent: #6d8bff;
-  --aura-accent-2: #a875f5;
-  --aura-accent-glow: rgba(109, 139, 255, 0.32);
-  --aura-success: #4ade80;
+  --aura-text-primary: #edf3ef;
+  --aura-text-secondary: #9bb0a5;
+  --aura-text-muted: #5c6b63;
+  --aura-accent: #22c55e;
+  --aura-accent-2: #ef4444;
+  --aura-accent-glow: rgba(34, 197, 94, 0.32);
+  --aura-accent-2-glow: rgba(239, 68, 68, 0.28);
+  --aura-brand-gradient: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
+  --aura-success: #22c55e;
   --aura-warning: #fbbf24;
-  --aura-danger: #f87171;
-  --aura-info: #60a5fa;
+  --aura-danger: #ef4444;
+  --aura-info: #38bdf8;
   --aura-radius-xl: 28px;
   --aura-radius-lg: 20px;
   --aura-radius-md: 14px;
@@ -67,11 +77,89 @@
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* Scroll-driven animations (see "Scroll-linked reveals" below) are
+     timed by scroll position, not animation-duration, so they need an
+     explicit opt-out here rather than relying on the duration override
+     above: every scroll-revealed element simply renders in its final,
+     fully visible state, and the top progress bar is hidden outright. */
+  .aura-card,
+  .aura-prompt-card,
+  .aura-evidence-card,
+  .aura-metric-tile {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .aura-scroll-progress {
+    display: none !important;
+  }
 }
 
 .stApp {
-  background: radial-gradient(circle at 20% -10%, #1a2140 0%, var(--aura-bg) 45%) fixed;
+  background: radial-gradient(circle at 20% -10%, #0f2418 0%, var(--aura-bg) 45%) fixed;
   color: var(--aura-text-primary);
+}
+
+/* ---- Custom scrollbar - black track, emerald thumb; part of the same
+   black/green/red identity, visible in every scrollable Streamlit
+   region (Chrome/Edge/Safari via -webkit-, Firefox via the standard
+   properties). ---- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--aura-accent) var(--aura-bg-elevated);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--aura-bg-elevated);
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--aura-accent), #15803d);
+  border-radius: var(--aura-radius-pill);
+  border: 2px solid var(--aura-bg-elevated);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--aura-accent-2), #b91c1c);
+}
+
+/* ---- Scroll progress indicator - a slim bar pinned to the top of the
+   scrollable app region, filled left-to-right purely as a function of
+   scroll position via the native CSS scroll-driven-animations API
+   (`animation-timeline: scroll(...)`), not JavaScript. Degrades to
+   fully invisible (not a stuck/broken bar) in browsers that don't yet
+   support it, via @supports below. */
+.aura-scroll-progress {
+  position: sticky;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 100%;
+  background: var(--aura-brand-gradient);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  z-index: 999;
+  margin-bottom: -3px;
+}
+
+@supports (animation-timeline: scroll()) {
+  .aura-scroll-progress {
+    animation: aura-scroll-progress-fill auto linear;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0% 100%;
+  }
+}
+
+@keyframes aura-scroll-progress-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 /* ---- Header / branding ---- */
@@ -122,7 +210,7 @@
    the interface signals "this is something you can look closer at"
    without every static panel appearing clickable. */
 .aura-card-hoverable:hover {
-  border-color: rgba(124, 157, 255, 0.35);
+  border-color: rgba(34, 197, 94, 0.35);
   box-shadow: var(--aura-shadow-lift);
   transform: translateY(-2px);
 }
@@ -184,7 +272,7 @@
 
 .aura-step-dot.active {
   background: var(--aura-accent);
-  box-shadow: 0 0 0 4px rgba(124, 157, 255, 0.15);
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.15);
   animation: aura-pulse 1.6s ease-in-out infinite;
 }
 
@@ -231,9 +319,15 @@
 }
 
 /* ---- Buttons (Streamlit override, scoped) ---- */
+/* A solid emerald "go" gradient, not the green->red brand duotone - a
+   primary action button spanning the full brand gradient would read
+   like a traffic-light spectrum on a clickable control, which is
+   exactly the kind of unintended risk-meter implication this project
+   avoids (see the Evidence Critic's own neutral status colors). Red is
+   kept for genuine danger/disabled states and decorative branding only. */
 div.stButton > button {
-  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2));
-  color: #0b0e14;
+  background: linear-gradient(135deg, #34d399, #16a34a);
+  color: #052e16;
   border: none;
   border-radius: var(--aura-radius-sm);
   font-weight: 600;
@@ -243,12 +337,12 @@ div.stButton > button {
 
 div.stButton > button:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(124, 157, 255, 0.35);
+  box-shadow: 0 6px 18px rgba(34, 197, 94, 0.35);
 }
 
 div.stButton > button:active {
   transform: translateY(0);
-  box-shadow: 0 2px 8px rgba(124, 157, 255, 0.3);
+  box-shadow: 0 2px 8px rgba(34, 197, 94, 0.3);
 }
 
 div.stButton > button:disabled {
@@ -259,34 +353,44 @@ div.stButton > button:disabled {
 }
 
 /* Accessible focus rings - keyboard navigation must remain visible for
-   every interactive AURA control, not just the mouse-hover state. */
+   every interactive AURA control, not just the mouse-hover state.
+   `[data-testid="stSelectbox"] input` (verified against the live DOM,
+   not assumed) rather than the older BaseWeb `div[data-baseweb="select"]`
+   wrapper this Streamlit version no longer renders. */
 div.stButton > button:focus-visible,
 .stTextInput input:focus-visible,
-.stSelectbox div[data-baseweb="select"]:focus-within {
+[data-testid="stSelectbox"] input:focus-visible {
   outline: 2px solid var(--aura-accent);
   outline-offset: 2px;
 }
 
 /* ---- Result tabs (Identity / Filing / Financial / News / Critic /
-   Timeline / Catalog / Verdict) - Streamlit's own BaseWeb tab widget,
-   restyled to match AURA's motion system: a sliding underline instead
-   of a static one, and a fade+rise for whichever panel is active. Only
-   cosmetic - tab switching itself is still Streamlit's own client-side
-   state, never a rerun, so this can never trigger backend work. */
-button[data-baseweb="tab"] {
-  transition: color var(--aura-motion-base) ease;
+   Timeline / Catalog / Verdict) - restyled to match AURA's motion
+   system: a colored underline on the active tab (animated via
+   transition, not a static border) and a fade+rise for whichever panel
+   is active. Only cosmetic - tab switching itself is still Streamlit's
+   own client-side state, never a rerun, so this can never trigger
+   backend work.
+
+   Targets `[data-testid="stTab"]`/`[data-testid="stTabPanel"]` - the
+   actual attributes this Streamlit version renders (verified against
+   the live DOM; there is no separate BaseWeb `tab-highlight` element to
+   style here, unlike in older Streamlit releases this project's CSS was
+   originally written against). */
+[data-testid="stTab"] {
+  transition: color var(--aura-motion-base) ease, border-color var(--aura-motion-base) var(--aura-ease);
+  border-bottom: 2px solid transparent;
 }
 
-button[data-baseweb="tab"]:hover {
+[data-testid="stTab"]:hover {
   color: var(--aura-text-primary) !important;
 }
 
-div[data-baseweb="tab-highlight"] {
-  background: linear-gradient(90deg, var(--aura-accent), var(--aura-accent-2)) !important;
-  transition: left var(--aura-motion-base) var(--aura-ease), width var(--aura-motion-base) var(--aura-ease) !important;
+[data-testid="stTab"][aria-selected="true"] {
+  border-image: var(--aura-brand-gradient) 1;
 }
 
-div[data-baseweb="tab-panel"] {
+[data-testid="stTabPanel"] {
   animation: aura-fade-in var(--aura-motion-base) var(--aura-ease) both;
 }
 
@@ -311,7 +415,7 @@ div[data-testid="stExpanderDetails"] {
 
 .stTextInput input:focus {
   border-color: var(--aura-accent) !important;
-  box-shadow: 0 0 0 3px rgba(124, 157, 255, 0.18);
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
 }
 
 /* ---- Chat input ---- */
@@ -349,9 +453,9 @@ div[data-testid="stExpanderDetails"] {
   font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.02em;
-  background: rgba(185, 140, 255, 0.14);
-  color: var(--aura-accent-2);
-  border: 1px solid rgba(185, 140, 255, 0.3);
+  background: rgba(34, 197, 94, 0.14);
+  color: var(--aura-accent);
+  border: 1px solid rgba(34, 197, 94, 0.3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -369,10 +473,10 @@ div[data-testid="stExpanderDetails"] {
 
 @keyframes aura-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 4px rgba(124, 157, 255, 0.15);
+    box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.15);
   }
   50% {
-    box-shadow: 0 0 0 8px rgba(124, 157, 255, 0.06);
+    box-shadow: 0 0 0 8px rgba(34, 197, 94, 0.06);
   }
 }
 
@@ -404,8 +508,8 @@ div[data-testid="stExpanderDetails"] {
   content: "";
   position: absolute;
   inset: -40% -10%;
-  background: radial-gradient(circle at 30% 20%, rgba(124, 157, 255, 0.14), transparent 55%),
-              radial-gradient(circle at 70% 60%, rgba(185, 140, 255, 0.12), transparent 55%);
+  background: radial-gradient(circle at 30% 20%, rgba(34, 197, 94, 0.14), transparent 55%),
+              radial-gradient(circle at 70% 60%, rgba(239, 68, 68, 0.12), transparent 55%);
   z-index: -1;
   animation: aura-hero-drift 18s ease-in-out infinite;
 }
@@ -493,7 +597,7 @@ div[data-testid="stExpanderDetails"] {
 }
 
 .aura-hero-pill:hover {
-  border-color: rgba(109, 139, 255, 0.4);
+  border-color: rgba(34, 197, 94, 0.4);
   color: var(--aura-text-primary);
   transform: translateY(-1px);
 }
@@ -686,7 +790,7 @@ div[data-testid="stExpanderDetails"] {
 }
 
 .aura-evidence-card:hover {
-  border-color: rgba(124, 157, 255, 0.3);
+  border-color: rgba(34, 197, 94, 0.3);
   box-shadow: var(--aura-shadow-lift);
   transform: translateY(-2px);
 }
@@ -793,8 +897,8 @@ input[placeholder="Search prompts..."]:focus {
   width: 36px;
   height: 36px;
   border-radius: var(--aura-radius-md);
-  background: linear-gradient(135deg, rgba(109, 139, 255, 0.16), rgba(168, 117, 245, 0.14));
-  border: 1px solid rgba(109, 139, 255, 0.25);
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.16), rgba(239, 68, 68, 0.14));
+  border: 1px solid rgba(34, 197, 94, 0.25);
   color: var(--aura-accent);
   margin-bottom: 2px;
   transition: transform var(--aura-motion-base) var(--aura-ease), box-shadow var(--aura-motion-base) ease;
@@ -855,9 +959,9 @@ input[placeholder="Search prompts..."]:focus {
   gap: 6px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(185, 140, 255, 0.12);
-  border: 1px solid rgba(185, 140, 255, 0.3);
-  color: var(--aura-accent-2);
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  color: var(--aura-accent);
   font-size: 0.72rem;
   font-weight: 700;
 }
@@ -886,4 +990,46 @@ input[placeholder="Search prompts..."]:focus {
      its own line under the label instead of shrinking either one. */
   .aura-pipeline-node { align-items: flex-start; }
   .aura-pipeline-status { margin-left: calc(28px + var(--aura-space-3)); }
+}
+
+/* ============================================================
+   Scroll-linked reveals - each card/tile fades and rises into place as
+   it enters the viewport while scrolling, driven entirely by the
+   native CSS scroll-driven-animations API (`animation-timeline: view()`)
+   rather than an IntersectionObserver + JavaScript. This matters in a
+   Streamlit app specifically: `st.markdown(unsafe_allow_html=True)`
+   sets innerHTML, which never executes injected <script> tags, so a
+   JS-based scroll watcher could not run here at all without a fragile
+   components.html iframe hack. The scroll-timeline route needs none of
+   that - it is pure CSS, degrades safely to the element's already-
+   visible resting state in browsers that don't yet support it (Firefox
+   as of this writing), and is fully neutralized under
+   prefers-reduced-motion above. One-shot per element per scroll pass -
+   never a looping/infinite animation, so this does not touch the
+   project's "no fake progress forever" rule. */
+/* Applied directly to the existing card/tile selectors rather than a
+   new marker class, so every one of them gets the effect automatically
+   with no change needed in the Python components that render them. */
+.aura-card,
+.aura-prompt-card,
+.aura-evidence-card,
+.aura-metric-tile {
+  opacity: 1;
+  transform: none;
+}
+
+@supports (animation-timeline: view()) {
+  .aura-card,
+  .aura-prompt-card,
+  .aura-evidence-card,
+  .aura-metric-tile {
+    animation: aura-scroll-reveal-in linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 30%;
+  }
+}
+
+@keyframes aura-scroll-reveal-in {
+  from { opacity: 0; transform: translateY(28px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
