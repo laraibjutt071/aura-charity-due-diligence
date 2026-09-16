@@ -324,24 +324,59 @@
    exactly the kind of unintended risk-meter implication this project
    avoids (see the Evidence Critic's own neutral status colors). Red is
    kept for genuine danger/disabled states and decorative branding only. */
+/* Two distinct button treatments, matched to Streamlit's own `kind`
+   attribute (`type="primary"`/`type="secondary"` in Python -> verified
+   live as `[data-testid="stBaseButton-primary"]`/`-secondary"`) rather
+   than one identical style for every button on the page. A real
+   professional UI reserves the solid, filled treatment for the ONE
+   primary action in a given view (here: "Investigate Charity") - a
+   dozen identically bold green blocks stacked down a page of prompt
+   cards reads as noisy/amateur, not confident. Every repeated action
+   (every prompt card's "Use this prompt") gets the quieter ghost/
+   outline treatment instead, so the page has real visual hierarchy. */
 div.stButton > button {
-  background: linear-gradient(135deg, #34d399, #16a34a);
-  color: #052e16;
-  border: none;
   border-radius: var(--aura-radius-sm);
   font-weight: 600;
   padding: 0.5rem 1.2rem;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform var(--aura-motion-fast) var(--aura-ease),
+              box-shadow var(--aura-motion-fast) var(--aura-ease),
+              background var(--aura-motion-fast) ease,
+              border-color var(--aura-motion-fast) ease,
+              color var(--aura-motion-fast) ease;
 }
 
-div.stButton > button:hover {
+[data-testid="stBaseButton-primary"] {
+  background: linear-gradient(135deg, #34d399, #16a34a);
+  color: #052e16;
+  border: none;
+}
+
+[data-testid="stBaseButton-primary"]:hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(34, 197, 94, 0.35);
 }
 
-div.stButton > button:active {
+[data-testid="stBaseButton-primary"]:active {
   transform: translateY(0);
   box-shadow: 0 2px 8px rgba(34, 197, 94, 0.3);
+}
+
+[data-testid="stBaseButton-secondary"] {
+  background: rgba(34, 197, 94, 0.06);
+  color: var(--aura-accent);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+[data-testid="stBaseButton-secondary"]:hover {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.55);
+  color: var(--aura-text-primary);
+  transform: translateY(-1px);
+}
+
+[data-testid="stBaseButton-secondary"]:active {
+  transform: translateY(0);
+  background: rgba(34, 197, 94, 0.1);
 }
 
 div.stButton > button:disabled {
@@ -859,6 +894,37 @@ input[placeholder="Search prompts..."]:focus {
   border-color: var(--aura-accent) !important;
 }
 
+/* ---- The main charity investigation field gets the same Google-
+   omnibox treatment as the prompt search above, scaled up - this is
+   the page's actual primary search moment (like a search engine's own
+   homepage box), so it earns a larger, more confident pill than the
+   library's secondary search field. Same placeholder-attribute
+   targeting technique and the same reasoning for why (see the comment
+   above `input[placeholder="Search prompts..."]`). */
+input[placeholder='e.g. "American Red Cross" or "53-0196605"'] {
+  border-radius: var(--aura-radius-pill) !important;
+  padding: 16px 24px 16px 52px !important;
+  font-size: 1.05rem !important;
+  background-color: var(--aura-surface-2) !important;
+  border: 1px solid var(--aura-surface-border) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%2322c55e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: 20px center !important;
+  box-shadow: var(--aura-shadow);
+  transition: box-shadow var(--aura-motion-base) ease, background-color var(--aura-motion-base) ease,
+              transform var(--aura-motion-base) ease, border-color var(--aura-motion-base) ease;
+}
+
+input[placeholder='e.g. "American Red Cross" or "53-0196605"']:hover {
+  transform: translateY(-1px);
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+input[placeholder='e.g. "American Red Cross" or "53-0196605"']:focus {
+  box-shadow: var(--aura-shadow-glow), 0 0 0 4px var(--aura-accent-glow) !important;
+  border-color: var(--aura-accent) !important;
+}
+
 .aura-chip {
   display: inline-block;
   padding: 4px 14px;
@@ -878,6 +944,8 @@ input[placeholder="Search prompts..."]:focus {
 }
 
 .aura-prompt-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--aura-space-2);
@@ -887,6 +955,26 @@ input[placeholder="Search prompts..."]:focus {
 
 .aura-prompt-card:hover {
   transform: translateY(-3px) scale(1.01);
+}
+
+/* A thin accent bar that grows in from the left on hover - a small,
+   premium "this card is now active" cue borrowed from real dashboard
+   products, using the single brand gradient rather than a new color. */
+.aura-prompt-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--aura-brand-gradient);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform var(--aura-motion-base) var(--aura-ease);
+}
+
+.aura-prompt-card:hover::before {
+  transform: scaleX(1);
 }
 
 .aura-prompt-card-icon {
@@ -1029,6 +1117,6 @@ input[placeholder="Search prompts..."]:focus {
 }
 
 @keyframes aura-scroll-reveal-in {
-  from { opacity: 0; transform: translateY(28px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(28px) scale(0.97); filter: blur(3px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
 }

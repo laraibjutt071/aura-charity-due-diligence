@@ -46,7 +46,7 @@ def _prompt_card(prompt: PromptTemplate) -> None:
     )
     with st.expander("Preview prompt"):
         st.code(_resolved_template(prompt.template), language=None)
-    if st.button("Use this prompt", key=f"aura_use_prompt_{prompt.id}", use_container_width=True):
+    if st.button("Use this prompt →", key=f"aura_use_prompt_{prompt.id}", use_container_width=True):
         # `apply_pending_prompt()` runs at the TOP of `main()`, before
         # this button's own click is even processed on this rerun - so
         # the pending value can only be picked up on the NEXT script
