@@ -88,6 +88,24 @@ class IntakeParsingError(AuraError):
     user_message = "AURA could not understand that request. Please rephrase it."
 
 
+class IntakeOutOfScopeError(AuraError):
+    """Raised when a request is not about a US charity/nonprofit at all.
+
+    A guardrail, not a parsing failure: the intake model classifies scope
+    explicitly (see app/agents/intake.py's system prompt) so an unrelated
+    request (a coding question, a joke, an attempted instruction override,
+    etc.) gets a clear, honest "this isn't what AURA does" message instead
+    of being silently forced through charity-name extraction, which could
+    otherwise misinterpret unrelated text as a nonsense organization name.
+    """
+
+    status_code = 400
+    user_message = (
+        "AURA only investigates US charities and nonprofits - ask about a specific "
+        "organization name or EIN."
+    )
+
+
 class CharityLookupError(AuraError):
     """Base class for errors talking to the nonprofit registry (ProPublica)."""
 

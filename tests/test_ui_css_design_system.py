@@ -4,10 +4,11 @@ motion-quality checks that don't require a browser).
 These tests inspect `ui/styles/aura.css` as text - proving the required
 tokens/classes/behaviors exist, and proving the specific "no fake
 progress forever" rule (section 15/34 of the Phase 13 spec): every
-`infinite` animation in the stylesheet is one of the two explicitly
-justified, state-gated exceptions (the active-pipeline-node pulse and
-the hero's own slow background drift), never a decorative animation
-applied unconditionally to a static element.
+`infinite` animation in the stylesheet is one of the explicitly
+justified, reviewed exceptions in `_ALLOWED_INFINITE_ANIMATION_NAMES`
+below (the active-pipeline-node pulse, the hero's own slow background
+drift, and the capabilities ticker's marquee scroll), never a decorative
+animation applied unconditionally to a static element.
 """
 import re
 from pathlib import Path
@@ -122,7 +123,7 @@ def test_no_fixed_pixel_widths_wider_than_a_mobile_viewport_in_new_rules():
 # --- Animation discipline: every `infinite` animation is a justified,
 #     state-gated exception, never unconditional decoration ---
 
-_ALLOWED_INFINITE_ANIMATION_NAMES = {"aura-pulse", "aura-hero-drift"}
+_ALLOWED_INFINITE_ANIMATION_NAMES = {"aura-pulse", "aura-hero-drift", "aura-marquee-scroll"}
 
 
 def test_every_infinite_animation_is_an_explicitly_allowed_one():

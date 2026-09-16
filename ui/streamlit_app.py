@@ -66,7 +66,8 @@ from ui.components.evidence_catalog_panel import render_evidence_catalog  # noqa
 from ui.components.evidence_dashboard import render_evidence_dashboard  # noqa: E402
 from ui.components.filing_card import render_filing_card  # noqa: E402
 from ui.components.filing_history import render_filing_history  # noqa: E402
-from ui.components.header import render_header  # noqa: E402
+from ui.components.header import render_header, render_ticker  # noqa: E402
+from ui.components.icons import icon_svg  # noqa: E402
 from ui.components.investigation_card import (  # noqa: E402
     render_investigation_history,
     render_investigation_summary,
@@ -540,9 +541,11 @@ def _render_observability_indicator() -> None:
         return
 
     if status.enabled:
-        st.caption(f"🟢 Observability: LangSmith tracing enabled (project: {status.project})")
+        icon = icon_svg("check-circle", size=13, stroke_width=2, color="var(--aura-accent)")
+        st.caption(f"{icon} Observability: LangSmith tracing enabled (project: {status.project})", unsafe_allow_html=True)
     else:
-        st.caption("⚪ Observability: local tracing only (LangSmith not configured)")
+        icon = icon_svg("no-symbol", size=13, stroke_width=2, color="var(--aura-text-muted)")
+        st.caption(f"{icon} Observability: local tracing only (LangSmith not configured)", unsafe_allow_html=True)
 
 
 def main() -> None:
@@ -555,6 +558,7 @@ def main() -> None:
         env = "development"
 
     render_header(env=env)
+    render_ticker()
     _render_observability_indicator()
 
     # Restore a persisted conversation the first time THIS session sees
@@ -599,7 +603,7 @@ def main() -> None:
     # very first real question.
     query = render_staged_prompt_composer()
     chat_query = st.chat_input(
-        "Ask AURA about a charity (US 501(c)(3) organizations) to start a due-diligence investigation...",
+        'Ask about a charity, e.g. "American Red Cross" or EIN 53-0196605',
         key="aura_query_input",
     )
     if chat_query and chat_query.strip():

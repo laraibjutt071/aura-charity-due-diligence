@@ -12,6 +12,45 @@ import streamlit as st
 from ui.components.icons import icon_svg
 
 
+_TICKER_ITEMS = [
+    ("building-library", "ProPublica Nonprofit Explorer"),
+    ("document-text", "IRS Form 990 Filings"),
+    ("chart-bar", "Deterministic Financial Engine"),
+    ("newspaper", "Real-Time News Search"),
+    ("sparkles", "AI Evidence Critic"),
+    ("arrow-path", "Bounded Self-Correction"),
+    ("clipboard-check", "Evidence-Linked Verdicts"),
+]
+
+
+def _ticker_items_html() -> str:
+    return "".join(
+        f'<span class="aura-ticker-item">{icon_svg(name, size=13, stroke_width=2)}{label}</span>'
+        '<span class="aura-ticker-sep">/</span>'
+        for name, label in _TICKER_ITEMS
+    )
+
+
+def render_ticker() -> None:
+    """A slow, continuous marquee of AURA's real data sources/pipeline
+    stages - purely decorative branding motion (see the `.aura-ticker`
+    comment in aura.css), never a claim about what's currently running.
+    The item list is duplicated exactly twice so the -50% scroll loops
+    seamlessly with no visible seam or jump."""
+    items_html = _ticker_items_html()
+    st.markdown(
+        f"""
+        <div class="aura-ticker">
+            <div class="aura-ticker-track">
+                {items_html}
+                {items_html}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_header(env: str = "development") -> None:
     # A fixed, page-wide ambient background (slow drift + faint grid) -
     # a plain descendant div rather than styling Streamlit's own `.stApp`

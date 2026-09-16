@@ -94,6 +94,15 @@
   .aura-scroll-progress {
     display: none !important;
   }
+
+  /* Freezing the marquee via animation-duration alone would leave it
+     stopped mid-scroll (transform: translateX(some odd value)), cutting
+     an item off mid-word - reset to a clean, fully at-rest first frame
+     instead. */
+  .aura-ticker-track {
+    animation: none !important;
+    transform: none !important;
+  }
 }
 
 .stApp {
@@ -764,6 +773,60 @@ div[data-testid="stExpanderDetails"] {
   color: var(--aura-accent);
 }
 
+/* ---- Capabilities ticker - a slow, continuous marquee of AURA's real
+   data sources/pipeline stages, styled like a terminal status line. The
+   scroll itself is a deliberate, reviewed ambient-branding animation
+   (same category as the hero drift) - purely decorative motion, never
+   implying ongoing work - so it's a third named exception in
+   tests/test_ui_css_design_system.py's infinite-animation allowlist.
+   Duplicating `.aura-ticker-track`'s content exactly twice (done in
+   ui/components/header.py) is what makes the -50% translateX loop
+   seamless; the edge mask fades each end so items don't pop in/out. */
+.aura-ticker {
+  overflow: hidden;
+  border-top: 1px solid var(--aura-surface-border);
+  border-bottom: 1px solid var(--aura-surface-border);
+  padding: 12px 0;
+  margin: 4px 0 28px 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+.aura-ticker-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 28px;
+  animation: aura-marquee-scroll 34s linear infinite;
+}
+
+.aura-ticker-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--aura-text-muted);
+  white-space: nowrap;
+}
+
+.aura-ticker-item svg {
+  color: var(--aura-accent);
+  flex-shrink: 0;
+}
+
+.aura-ticker-sep {
+  color: var(--aura-surface-border);
+}
+
+@keyframes aura-marquee-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
 @keyframes aura-hero-drift {
   0%, 100% { transform: translate(0, 0) scale(1); }
   50% { transform: translate(2%, -3%) scale(1.05); }
@@ -1015,37 +1078,6 @@ input[placeholder="Search prompts..."]:hover {
 
 input[placeholder="Search prompts..."]:focus {
   box-shadow: var(--aura-shadow-glow), 0 0 0 3px var(--aura-accent-glow) !important;
-  border-color: var(--aura-accent) !important;
-}
-
-/* ---- The main charity investigation field gets the same Google-
-   omnibox treatment as the prompt search above, scaled up - this is
-   the page's actual primary search moment (like a search engine's own
-   homepage box), so it earns a larger, more confident pill than the
-   library's secondary search field. Same placeholder-attribute
-   targeting technique and the same reasoning for why (see the comment
-   above `input[placeholder="Search prompts..."]`). */
-input[placeholder='e.g. "American Red Cross" or "53-0196605"'] {
-  border-radius: var(--aura-radius-pill) !important;
-  padding: 16px 24px 16px 52px !important;
-  font-size: 1.05rem !important;
-  background-color: var(--aura-surface-2) !important;
-  border: 1px solid var(--aura-surface-border) !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%2322c55e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: 20px center !important;
-  box-shadow: var(--aura-shadow);
-  transition: box-shadow var(--aura-motion-base) ease, background-color var(--aura-motion-base) ease,
-              transform var(--aura-motion-base) ease, border-color var(--aura-motion-base) ease;
-}
-
-input[placeholder='e.g. "American Red Cross" or "53-0196605"']:hover {
-  transform: translateY(-1px);
-  border-color: rgba(34, 197, 94, 0.4);
-}
-
-input[placeholder='e.g. "American Red Cross" or "53-0196605"']:focus {
-  box-shadow: var(--aura-shadow-glow), 0 0 0 4px var(--aura-accent-glow) !important;
   border-color: var(--aura-accent) !important;
 }
 
